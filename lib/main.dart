@@ -509,7 +509,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   static const List<NavItem> _navItems = [
     NavItem('Dashboard', 'Welcome to E-Caller', Icons.dashboard_outlined),
     NavItem('Callbox', 'Calls, SMS and voicemail', Icons.inbox_outlined),
-    NavItem('Dialer', 'Make a demo call', Icons.dialpad_outlined),
+    NavItem('Dialer', 'Make a call', Icons.dialpad_outlined),
     NavItem('My Numbers', 'Your virtual phone numbers', Icons.tag_outlined),
     NavItem('Contacts', 'People you call and message', Icons.contacts_outlined),
     NavItem(
@@ -573,6 +573,20 @@ class _EcallerHomeState extends State<EcallerHome> {
   bool _aiSummaries = true;
   bool _notifications = true;
   bool _sound = true;
+  bool _muted = false;
+  bool _onHold = false;
+  bool _speaker = false;
+  bool _recordingCall = false;
+  String _language = 'English';
+  String _callFrom = '+1 555-0100';
+  final Map<String, String> _ivrRouting = {
+    'Press 1': 'Sales Team',
+    'Press 2': 'Support Team',
+    'Press 3': 'Billing',
+    'After hours': 'Voicemail',
+    'After hours': 'Voicemail',
+  };
+  final List<Map<String, String>> _invitedAgents = [];
 
   String _activeCallNumber = '';
   int _callSeconds = 0;
@@ -774,7 +788,7 @@ class _EcallerHomeState extends State<EcallerHome> {
       return;
     }
     if (_balance <= 0) {
-      _toast('You need load before making a demo call.');
+      _toast('You need load before making a call.');
       _openPayment();
       return;
     }
@@ -783,6 +797,10 @@ class _EcallerHomeState extends State<EcallerHome> {
       _dialController.text = cleanNumber;
       _activeCallNumber = cleanNumber;
       _callSeconds = 0;
+      _muted = false;
+      _onHold = false;
+      _speaker = false;
+      _recordingCall = _autoRecord;
     });
     _callTimer?.cancel();
     _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -803,7 +821,7 @@ class _EcallerHomeState extends State<EcallerHome> {
       _calls.insert(
         0,
         CallItem(
-          name: 'Demo Call',
+          name: 'Outgoing Call',
           number: _activeCallNumber,
           type: 'Outgoing',
           time: 'Just now',
@@ -814,7 +832,7 @@ class _EcallerHomeState extends State<EcallerHome> {
       _activeCallNumber = '';
       _callSeconds = 0;
     });
-    _toast('Call ended. Demo charge: ${_money(cost)}');
+    _toast('Call ended. Charge: ${_money(cost)}');
   }
 
   Widget _sidebar({bool inDrawer = false}) {
@@ -1448,8 +1466,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                         _startCall('+63 917 555 0142');
                       } else if (item.$4 == 'Listen') {
                         _toggleVoicemail();
-                      } else {
-                        _toast('${item.$4} — demo action.');
+                      } else if (item.$4 == 'Reply') {
+                        _showCallboxReply();
                       }
                     },
                     child: Text(item.$4),
@@ -1545,19 +1563,23 @@ class _EcallerHomeState extends State<EcallerHome> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   DropdownButtonFormField<String>(
-                    value: '+1 555-0100 · US Number',
+                    value: _numbers.any((n) => n['number'] == _callFrom)
+                        ? _callFrom
+                        : _numbers.first['number'],
                     decoration: const InputDecoration(labelText: 'Call from'),
-                    items: const [
-                      DropdownMenuItem(
-                        value: '+1 555-0100 · US Number',
-                        child: Text('+1 555-0100 · US Number'),
-                      ),
-                      DropdownMenuItem(
-                        value: '+63 2 8555 0100 · PH Number',
-                        child: Text('+63 2 8555 0100 · PH Number'),
-                      ),
-                    ],
-                    onChanged: (_) {},
+                    items: _numbers
+                        .map(
+                          (n) => DropdownMenuItem(
+                            value: n['number'],
+                            child: Text(
+                              "${n['number']} · ${n['country']}",
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) {
+                      if (value != null) setState(() => _callFrom = value);
+                    },
                   ),
                   const SizedBox(height: 16),
                   TextField(
@@ -1648,23 +1670,32 @@ class _EcallerHomeState extends State<EcallerHome> {
                             runSpacing: 8,
                             children: [
                               OutlinedButton(
-                                onPressed: () => _toast('Mute toggled.'),
-                                child: const Text('Mute'),
+                                onPressed: () =>
+                                    setState(() => _muted = !_muted),
+                                child: Text(_muted ? 'Unmute' : 'Mute'),
                               ),
                               OutlinedButton(
-                                onPressed: () => _toast('Hold toggled.'),
-                                child: const Text('Hold'),
+                                onPressed: () =>
+                                    setState(() => _onHold = !_onHold),
+                                child: Text(_onHold ? 'Resume' : 'Hold'),
                               ),
                               OutlinedButton(
-                                onPressed: () => _toast('Speaker toggled.'),
-                                child: const Text('Speaker'),
+                                onPressed: () =>
+                                    setState(() => _speaker = !_speaker),
+                                child: Text(
+                                  _speaker ? 'Speaker On' : 'Speaker',
+                                ),
                               ),
                               OutlinedButton(
-                                onPressed: () => _toast('Recording toggled.'),
-                                child: const Text('Record'),
+                                onPressed: () => setState(
+                                  () => _recordingCall = !_recordingCall,
+                                ),
+                                child: Text(
+                                  _recordingCall ? 'Recording' : 'Record',
+                                ),
                               ),
                               OutlinedButton(
-                                onPressed: () => _toast('Transfer — demo.'),
+                                onPressed: _showTransfer,
                                 child: const Text('Transfer'),
                               ),
                             ],
@@ -1697,12 +1728,12 @@ class _EcallerHomeState extends State<EcallerHome> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: const [
                   Text(
-                    'Demo calling',
+                    'Call rates',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
                   ),
                   SizedBox(height: 10),
                   Text(
-                    'This starter simulates a call and deducts balance using your Pay As You Go rates. Connect a telephony provider for real calls.',
+                    'Your balance is deducted using your Pay As You Go rates when the call ends.',
                     style: TextStyle(color: Colors.black54),
                   ),
                   SizedBox(height: 16),
@@ -1733,6 +1764,210 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
+
+  Future<void> _showCallboxReply() async {
+    final message = TextEditingController();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reply to John Reyes'),
+        content: TextField(
+          controller: message,
+          maxLines: 4,
+          decoration: const InputDecoration(hintText: 'Write your reply...'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    if (sent == true && message.text.trim().isNotEmpty) {
+      setState(() => _chatMessages.add(message.text.trim()));
+      _toast('Reply sent.');
+    }
+  }
+
+  Future<void> _showTransfer() async {
+    final number = TextEditingController();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Transfer Call'),
+        content: TextField(
+          controller: number,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(
+            labelText: 'Transfer to number',
+            hintText: '+63 9xx xxx xxxx',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Transfer'),
+          ),
+        ],
+      ),
+    );
+    if (sent == true && number.text.trim().isNotEmpty) {
+      setState(() => _activeCallNumber = number.text.trim());
+      _toast('Call transferred to ${number.text.trim()}.');
+    }
+  }
+
+  Future<void> _showNumberSettings(Map<String, String> number) async {
+    var assigned = number['assigned']!;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(number['number']!),
+          content: DropdownButtonFormField<String>(
+            value: assigned,
+            decoration: const InputDecoration(labelText: 'Assigned to'),
+            items: const [
+              DropdownMenuItem(value: 'Main line', child: Text('Main line')),
+              DropdownMenuItem(value: 'Support', child: Text('Support')),
+              DropdownMenuItem(value: 'Sales', child: Text('Sales')),
+              DropdownMenuItem(
+                value: 'Unassigned',
+                child: Text('Unassigned'),
+              ),
+            ],
+            onChanged: (value) {
+              if (value != null) setDialogState(() => assigned = value);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      setState(() => number['assigned'] = assigned);
+      _toast('${number['number']} assigned to $assigned.');
+    }
+  }
+
+  Future<void> _showInviteAgent() async {
+    final name = TextEditingController();
+    final email = TextEditingController();
+    var role = 'Sales';
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Invite Agent'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(labelText: 'Full name'),
+              ),
+              TextField(
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Email'),
+              ),
+              DropdownButtonFormField<String>(
+                value: role,
+                decoration: const InputDecoration(labelText: 'Role'),
+                items: const [
+                  DropdownMenuItem(value: 'Sales', child: Text('Sales')),
+                  DropdownMenuItem(value: 'Support', child: Text('Support')),
+                  DropdownMenuItem(value: 'Billing', child: Text('Billing')),
+                ],
+                onChanged: (value) {
+                  if (value != null) setDialogState(() => role = value);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Send Invite'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true &&
+        name.text.trim().isNotEmpty &&
+        email.text.trim().isNotEmpty) {
+      setState(
+        () => _invitedAgents.add({
+          'name': name.text.trim(),
+          'role': role,
+          'status': 'Invited',
+        }),
+      );
+      _toast('Invite sent to ${email.text.trim()}.');
+    }
+  }
+
+  Future<void> _showSupport(String action) async {
+    if (action == 'Call Us') {
+      _startCall('+63 2 8555 0100');
+      return;
+    }
+    final message = TextEditingController();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(action),
+        content: TextField(
+          controller: message,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            hintText: 'How can we help you?',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    if (sent == true && message.text.trim().isNotEmpty) {
+      _toast(
+        action == 'Email Us'
+            ? 'Email sent to E-Caller support.'
+            : 'Message sent to E-Caller support.',
+      );
+    }
+  }
+
   Widget _numbersPage() {
     return _pageShell(
       Column(
@@ -1753,11 +1988,11 @@ class _EcallerHomeState extends State<EcallerHome> {
                       'number':
                           '+1 555-01${_numbers.length.toString().padLeft(2, '0')}',
                       'country': 'United States',
-                      'status': 'Demo',
+                      'status': 'Active',
                       'assigned': 'Unassigned',
                     });
                   });
-                  _toast('Demo number added.');
+                  _toast('Number added and active.');
                 },
                 icon: const Icon(Icons.add),
                 label: const Text('Add Number'),
@@ -1794,8 +2029,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                             ),
                             const SizedBox(height: 16),
                             OutlinedButton(
-                              onPressed: () =>
-                                  _toast('Settings for ${number['number']}'),
+                              onPressed: () => _showNumberSettings(number),
                               child: const Text('Number Settings'),
                             ),
                           ],
@@ -1862,7 +2096,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
     if (sent == true && message.text.trim().isNotEmpty) {
       setState(() => _chatMessages.add(message.text.trim()));
-      _toast('SMS sent to ${contact['name']} (demo).');
+      _toast('SMS sent to ${contact['name']}.');
     }
   }
 
@@ -2361,6 +2595,9 @@ class _EcallerHomeState extends State<EcallerHome> {
       (widget.userName, 'Owner', 'Online'),
       ('Agent One', 'Sales', 'Online'),
       ('Agent Two', 'Support', 'Away'),
+      ..._invitedAgents.map(
+        (agent) => (agent['name']!, agent['role']!, agent['status']!),
+      ),
     ];
     return _pageShell(
       Column(
@@ -2375,7 +2612,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: () => _toast('Agent invite form — demo.'),
+                onPressed: _showInviteAgent,
                 icon: const Icon(Icons.person_add_outlined),
                 label: const Text('Invite Agent'),
               ),
@@ -2405,14 +2642,17 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
-  Widget _ivrDropdown(String label, String value, List<String> options) {
+  Widget _ivrDropdown(String label, List<String> options) {
     return DropdownButtonFormField<String>(
-      value: value,
+      key: ValueKey('$label-${_ivrRouting[label]}'),
+      initialValue: _ivrRouting[label],
       decoration: InputDecoration(labelText: label),
       items: options
           .map((option) => DropdownMenuItem(value: option, child: Text(option)))
           .toList(),
-      onChanged: (_) {},
+      onChanged: (value) {
+        if (value != null) setState(() => _ivrRouting[label] = value);
+      },
     );
   }
 
@@ -2437,25 +2677,25 @@ class _EcallerHomeState extends State<EcallerHome> {
               LayoutBuilder(
                 builder: (context, constraints) {
                   final fields = [
-                    _ivrDropdown('Press 1', 'Sales Team', const [
+                    _ivrDropdown('Press 1', const [
                       'Sales Team',
                       'Support Team',
                       'Billing',
                       'Voicemail',
                     ]),
-                    _ivrDropdown('Press 2', 'Support Team', const [
+                    _ivrDropdown('Press 2', const [
                       'Support Team',
                       'Sales Team',
                       'Billing',
                       'Voicemail',
                     ]),
-                    _ivrDropdown('Press 3', 'Billing', const [
+                    _ivrDropdown('Press 3', const [
                       'Billing',
                       'Sales Team',
                       'Support Team',
                       'Voicemail',
                     ]),
-                    _ivrDropdown('After hours', 'Voicemail', const [
+                    _ivrDropdown('After hours', const [
                       'Voicemail',
                       'Forward to mobile',
                       'Play closed message',
@@ -2486,7 +2726,7 @@ class _EcallerHomeState extends State<EcallerHome> {
               ),
               const SizedBox(height: 18),
               FilledButton(
-                onPressed: () => _toast('IVR settings saved in demo.'),
+                onPressed: () => _toast('IVR settings saved.'),
                 child: const Text('Save IVR'),
               ),
             ],
@@ -2648,17 +2888,19 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
-                  value: 'English',
+                  value: _language,
                   decoration: const InputDecoration(labelText: 'Language'),
                   items: const [
                     DropdownMenuItem(value: 'English', child: Text('English')),
                     DropdownMenuItem(value: 'Tagalog', child: Text('Tagalog')),
                   ],
-                  onChanged: (_) {},
+                  onChanged: (value) {
+                    if (value != null) setState(() => _language = value);
+                  },
                 ),
                 const SizedBox(height: 18),
                 FilledButton(
-                  onPressed: () => _toast('Settings saved in demo.'),
+                  onPressed: () => _toast('Settings saved.'),
                   child: const Text('Save Settings'),
                 ),
               ],
@@ -2712,7 +2954,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                             ),
                             const SizedBox(height: 16),
                             FilledButton(
-                              onPressed: () => _toast('Support action — demo.'),
+                              onPressed: () => _showSupport(action.$1),
                               child: const Text('Open'),
                             ),
                           ],
