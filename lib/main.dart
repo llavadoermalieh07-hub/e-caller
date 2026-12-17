@@ -558,6 +558,10 @@ class _EcallerHomeState extends State<EcallerHome> {
       TextEditingController();
   final TextEditingController _replyController = TextEditingController();
   final List<String> _chatMessages = ['Please send the quotation today.'];
+  bool _voicemailStarted = false;
+  bool _voicemailPlaying = false;
+  int _voicemailSeconds = 0;
+  Timer? _voicemailTimer;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
@@ -716,6 +720,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     _contactSearchController.dispose();
     _transcriptSearchController.dispose();
     _replyController.dispose();
+    _voicemailTimer?.cancel();
     _callTimer?.cancel();
     super.dispose();
   }
@@ -1440,6 +1445,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                     onPressed: () {
                       if (item.$4 == 'Call back') {
                         _startCall('+63 917 555 0142');
+                      } else if (item.$4 == 'Listen') {
+                        _toggleVoicemail();
                       } else {
                         _toast('${item.$4} — demo action.');
                       }
@@ -1450,9 +1457,67 @@ class _EcallerHomeState extends State<EcallerHome> {
               ),
             ),
           ),
+          if (_voicemailStarted)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton.filled(
+                          onPressed: _toggleVoicemail,
+                          icon: Icon(
+                            _voicemailPlaying ? Icons.pause : Icons.play_arrow,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: _voicemailSeconds / 24,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text('${_formatTime(_voicemailSeconds)} / 0:24'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Transcript: “Hello, this is Maria. Please call me back about my appointment tomorrow. Thank you.”',
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
+  }
+
+  void _toggleVoicemail() {
+    if (_voicemailPlaying) {
+      _voicemailTimer?.cancel();
+      setState(() => _voicemailPlaying = false);
+      return;
+    }
+    setState(() {
+      _voicemailStarted = true;
+      _voicemailPlaying = true;
+      if (_voicemailSeconds >= 24) _voicemailSeconds = 0;
+    });
+    _voicemailTimer?.cancel();
+    _voicemailTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _voicemailSeconds++;
+        if (_voicemailSeconds >= 24) {
+          _voicemailSeconds = 24;
+          _voicemailPlaying = false;
+          _voicemailTimer?.cancel();
+        }
+      });
+    });
   }
 
   void _sendReply() {
