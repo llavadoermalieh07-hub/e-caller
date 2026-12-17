@@ -8,8 +8,8 @@ const Color kEcallerPlum = Color(0xFF5B355F);
 const Color kEcallerPlumLight = Color(0xFF71466F);
 const Color kEcallerBg = Color(0xFFF7F3FA);
 const Color kEcallerBorder = Color(0xFFeadff0);
-const String kSupportEmail = 'support@e-caller.com';
-const String kSupportNumber = '+63 2 8555 0100';
+const String kSupportEmail = 'ermaliehva.2026@gmail.com';
+const String kSupportNumber = '+639659015578';
 
 void main() {
   runApp(const EcallerApp());
