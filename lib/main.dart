@@ -1,0 +1,3042 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+const Color kEcallerPink = Color(0xFFEC4899);
+const Color kEcallerPurple = Color(0xFF8B5CF6);
+const Color kEcallerPlum = Color(0xFF5B355F);
+const Color kEcallerPlumLight = Color(0xFF71466F);
+const Color kEcallerBg = Color(0xFFF7F3FA);
+const Color kEcallerBorder = Color(0xFFeadff0);
+
+void main() {
+  runApp(const EcallerApp());
+}
+
+class EcallerApp extends StatelessWidget {
+  const EcallerApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'E-Caller',
+      theme: ThemeData(
+        useMaterial3: true,
+        scaffoldBackgroundColor: kEcallerBg,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kEcallerPurple,
+          primary: kEcallerPurple,
+          secondary: kEcallerPink,
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: kEcallerBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: kEcallerBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: kEcallerPurple, width: 1.6),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: kEcallerPurple,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            textStyle: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ),
+      ),
+      home: const LoginPage(),
+    );
+  }
+}
+
+class EcallerLogo extends StatelessWidget {
+  const EcallerLogo({super.key, this.size = 96});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.24),
+      child: Image.asset(
+        'assets/e-caller-logo.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          return Container(
+            width: size,
+            height: size,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(colors: [kEcallerPink, kEcallerPurple]),
+            ),
+            child: Icon(
+              Icons.headset_mic,
+              color: Colors.white,
+              size: size * 0.52,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  void _continue(String name) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => OnboardingPage(initialName: name)),
+    );
+  }
+
+  void _emailLogin() {
+    final email = _emailController.text.trim();
+    if (!email.contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid email address.')),
+      );
+      return;
+    }
+    _continue(email.split('@').first);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFFF7FB), Color(0xFFF3EAFF)],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const EcallerLogo(size: 112),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'E-Caller',
+                        style: TextStyle(
+                          fontSize: 38,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Your cloud phone system for calls, SMS, recordings and AI summaries.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _continue(''),
+                          icon: const Icon(Icons.g_mobiledata, size: 28),
+                          label: const Text('Continue with Google'),
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Row(
+                          children: [
+                            Expanded(child: Divider()),
+                            Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 12),
+                              child: Text('or'),
+                            ),
+                            Expanded(child: Divider()),
+                          ],
+                        ),
+                      ),
+                      TextField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email',
+                          hintText: 'you@example.com',
+                          prefixIcon: Icon(Icons.email_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _passwordController,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Password',
+                          hintText: 'Enter your password',
+                          prefixIcon: Icon(Icons.lock_outline),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: _emailLogin,
+                          child: const Text('Login'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: TextButton(
+                          onPressed: () => _continue('Guest'),
+                          child: const Text('Continue as Guest'),
+                        ),
+                      ),
+                      const Text(
+                        'Demo only — connect real authentication before launch.',
+                        style: TextStyle(color: Colors.black45, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class OnboardingPage extends StatefulWidget {
+  const OnboardingPage({super.key, required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<OnboardingPage> createState() => _OnboardingPageState();
+}
+
+class _OnboardingPageState extends State<OnboardingPage> {
+  late final TextEditingController _nameController;
+  final TextEditingController _mobileController = TextEditingController();
+  final TextEditingController _idNumberController = TextEditingController();
+  String _accountType = 'Personal';
+  String _idType = 'National ID';
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _mobileController.dispose();
+    _idNumberController.dispose();
+    super.dispose();
+  }
+
+  void _finish() {
+    final name = _nameController.text.trim().isEmpty
+        ? 'Guest'
+        : _nameController.text.trim();
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => EcallerHome(userName: name, accountType: _accountType),
+      ),
+    );
+  }
+
+  Widget _choiceCard(String title, String subtitle, IconData icon) {
+    final selected = _accountType == title;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => setState(() => _accountType = title),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFFFAF5FF) : Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: selected ? kEcallerPurple : kEcallerBorder,
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: kEcallerPurple),
+              const SizedBox(height: 10),
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w900)),
+              const SizedBox(height: 4),
+              Text(subtitle, style: const TextStyle(color: Colors.black54)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Center(child: EcallerLogo(size: 78)),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Set up your E-Caller account',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Choose how you will use E-Caller.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.black54),
+                    ),
+                    const SizedBox(height: 22),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _choiceCard(
+                          'Personal',
+                          'For your own virtual number, calls and SMS.',
+                          Icons.person_outline,
+                        ),
+                        const SizedBox(width: 14),
+                        _choiceCard(
+                          'Business',
+                          'For teams, agents, IVR routing and shared numbers.',
+                          Icons.business_outlined,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    TextField(
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Full name',
+                        prefixIcon: Icon(Icons.badge_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _mobileController,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'Mobile number',
+                        hintText: '+63 9XX XXX XXXX',
+                        prefixIcon: Icon(Icons.phone_android_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      value: _idType,
+                      decoration: const InputDecoration(
+                        labelText: 'Government ID type',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'National ID',
+                          child: Text('National ID'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'Passport',
+                          child: Text('Passport'),
+                        ),
+                        DropdownMenuItem(
+                          value: "Driver's License",
+                          child: Text("Driver's License"),
+                        ),
+                        DropdownMenuItem(value: 'UMID', child: Text('UMID')),
+                        DropdownMenuItem(value: 'Other', child: Text('Other')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setState(() => _idType = value);
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _idNumberController,
+                      decoration: const InputDecoration(
+                        labelText: 'Government ID number',
+                        hintText: 'Enter only when required',
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    FilledButton(
+                      onPressed: _finish,
+                      child: const Text('Continue to Dashboard'),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Do not store real ID numbers in this demo. Use a secure KYC provider in production.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.black45, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class NavItem {
+  const NavItem(this.title, this.subtitle, this.icon);
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+}
+
+class Plan {
+  const Plan({
+    required this.name,
+    required this.price,
+    required this.unit,
+    required this.features,
+    this.popular = false,
+  });
+
+  final String name;
+  final double price;
+  final String unit;
+  final List<String> features;
+  final bool popular;
+}
+
+class BillingItem {
+  const BillingItem({
+    required this.description,
+    required this.amount,
+    required this.method,
+    required this.reference,
+    required this.date,
+  });
+
+  final String description;
+  final double amount;
+  final String method;
+  final String reference;
+  final String date;
+}
+
+class CallItem {
+  const CallItem({
+    required this.name,
+    required this.number,
+    required this.type,
+    required this.time,
+    required this.duration,
+    required this.recorded,
+  });
+
+  final String name;
+  final String number;
+  final String type;
+  final String time;
+  final String duration;
+  final bool recorded;
+}
+
+class EcallerHome extends StatefulWidget {
+  const EcallerHome({
+    super.key,
+    required this.userName,
+    required this.accountType,
+  });
+
+  final String userName;
+  final String accountType;
+
+  @override
+  State<EcallerHome> createState() => _EcallerHomeState();
+}
+
+class _EcallerHomeState extends State<EcallerHome> {
+  static const List<NavItem> _navItems = [
+    NavItem('Dashboard', 'Welcome to E-Caller', Icons.dashboard_outlined),
+    NavItem('Callbox', 'Calls, SMS and voicemail', Icons.inbox_outlined),
+    NavItem('Dialer', 'Make a demo call', Icons.dialpad_outlined),
+    NavItem('My Numbers', 'Your virtual phone numbers', Icons.tag_outlined),
+    NavItem('Contacts', 'People you call and message', Icons.contacts_outlined),
+    NavItem(
+      'Recordings',
+      'Audio, transcripts and AI summaries',
+      Icons.mic_outlined,
+    ),
+    NavItem(
+      'Call History',
+      'Your recent call activity',
+      Icons.history_outlined,
+    ),
+    NavItem(
+      'Plans & Billing',
+      'GCash and Visa/Mastercard only',
+      Icons.receipt_long_outlined,
+    ),
+    NavItem(
+      'Team & Agents',
+      'People who can answer calls',
+      Icons.groups_outlined,
+    ),
+    NavItem(
+      'IVR & Routing',
+      'Route callers to the right team',
+      Icons.account_tree_outlined,
+    ),
+    NavItem(
+      'Analytics',
+      'Call and message performance',
+      Icons.bar_chart_outlined,
+    ),
+    NavItem(
+      'Settings',
+      'Notifications, recording and AI',
+      Icons.settings_outlined,
+    ),
+    NavItem('Support & FAQ', 'Get help with E-Caller', Icons.help_outline),
+  ];
+
+  final TextEditingController _quickDialController = TextEditingController();
+  final TextEditingController _dialController = TextEditingController();
+  final TextEditingController _contactSearchController =
+      TextEditingController();
+  final TextEditingController _transcriptSearchController =
+      TextEditingController();
+
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  int _selectedIndex = 0;
+  double _balance = 0;
+  String _planCountry = 'international';
+  bool _autoRecord = true;
+  bool _autoTranscribe = true;
+  bool _aiSummaries = true;
+  bool _notifications = true;
+  bool _sound = true;
+
+  String _activeCallNumber = '';
+  int _callSeconds = 0;
+  Timer? _callTimer;
+
+  final List<BillingItem> _billing = [];
+  final List<CallItem> _calls = [
+    const CallItem(
+      name: 'Maria Santos',
+      number: '+63 917 555 0142',
+      type: 'Missed',
+      time: 'Today, 9:42 AM',
+      duration: '—',
+      recorded: false,
+    ),
+    const CallItem(
+      name: 'John Reyes',
+      number: '+1 555 010 7788',
+      type: 'Incoming',
+      time: 'Today, 8:15 AM',
+      duration: '6:24',
+      recorded: true,
+    ),
+    const CallItem(
+      name: 'Ana Cruz',
+      number: '+63 928 555 0190',
+      type: 'Outgoing',
+      time: 'Yesterday, 4:03 PM',
+      duration: '3:41',
+      recorded: true,
+    ),
+  ];
+
+  final List<Map<String, String>> _numbers = [
+    {
+      'number': '+1 555-0100',
+      'country': 'United States',
+      'status': 'Active',
+      'assigned': 'Main line',
+    },
+    {
+      'number': '+63 2 8555 0100',
+      'country': 'Philippines',
+      'status': 'Active',
+      'assigned': 'Support',
+    },
+  ];
+
+  final List<Map<String, String>> _contacts = [
+    {'name': 'Maria Santos', 'number': '+63 917 555 0142', 'note': 'Customer'},
+    {
+      'name': 'John Reyes',
+      'number': '+1 555 010 7788',
+      'note': 'Business partner',
+    },
+    {'name': 'Ana Cruz', 'number': '+63 928 555 0190', 'note': 'Supplier'},
+  ];
+
+  static const Map<String, List<Plan>> _plans = {
+    'international': [
+      Plan(
+        name: 'Pay As You Go',
+        price: 0.99,
+        unit: '/min',
+        features: [
+          'No monthly fee',
+          'Pay only when calling',
+          'Call recording included',
+          'Best for testing',
+        ],
+      ),
+      Plan(
+        name: 'Starter',
+        price: 11.99,
+        unit: '/month',
+        popular: true,
+        features: [
+          '1 free US/CA/UK number',
+          '200 outbound + 200 inbound minutes',
+          '100 SMS',
+          r'$1 testing credit',
+          'Call recording',
+        ],
+      ),
+      Plan(
+        name: 'Advance',
+        price: 29.99,
+        unit: '/month',
+        features: [
+          '1 free US/CA/UK number',
+          '1,000 outbound + 1,000 inbound minutes',
+          '500 SMS',
+          'Auto call recording',
+          'Advanced features',
+        ],
+      ),
+      Plan(
+        name: 'Max',
+        price: 44.99,
+        unit: '/month',
+        features: [
+          '1 free US/CA/UK number',
+          'Unlimited calling, fair use 3,000 minutes',
+          '1,000 SMS',
+          'Auto recording + unlimited storage',
+          'All features',
+        ],
+      ),
+    ],
+    'philippines': [
+      Plan(
+        name: 'Pay As You Go',
+        price: 1.49,
+        unit: '/min',
+        features: [
+          'No monthly fee',
+          'Pay only when calling',
+          'Best for testing',
+        ],
+      ),
+      Plan(
+        name: 'Monthly',
+        price: 14.99,
+        unit: '/month',
+        popular: true,
+        features: ['1 PH number', '200 minutes', 'Call recording'],
+      ),
+      Plan(
+        name: 'Yearly',
+        price: 149.99,
+        unit: '/year',
+        features: [
+          '1 PH number',
+          '200 minutes/month',
+          'Call recording',
+          'Free 2 months',
+        ],
+      ),
+    ],
+  };
+
+  @override
+  void dispose() {
+    _quickDialController.dispose();
+    _dialController.dispose();
+    _contactSearchController.dispose();
+    _transcriptSearchController.dispose();
+    _callTimer?.cancel();
+    super.dispose();
+  }
+
+  String _money(double value) => '\$${value.toStringAsFixed(2)}';
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _selectPage(int index) {
+    setState(() => _selectedIndex = index);
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+      _scaffoldKey.currentState?.closeDrawer();
+    }
+  }
+
+  Future<void> _openPayment({Plan? plan}) async {
+    final result = await Navigator.of(context).push<PaymentResult>(
+      MaterialPageRoute(builder: (_) => PaymentPage(plan: plan)),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (result.isLoad) _balance += result.amount;
+      _billing.insert(
+        0,
+        BillingItem(
+          description: result.description,
+          amount: result.amount,
+          method: result.method,
+          reference: result.reference,
+          date: DateTime.now().toString().substring(0, 16),
+        ),
+      );
+    });
+  }
+
+  String _formatTime(int seconds) {
+    final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (seconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$secs';
+  }
+
+  void _startCall(String number) {
+    final cleanNumber = number.trim();
+    if (cleanNumber.isEmpty) {
+      _toast('Enter a phone number first.');
+      return;
+    }
+    if (_balance <= 0) {
+      _toast('You need load before making a demo call.');
+      _openPayment();
+      return;
+    }
+    setState(() {
+      _selectedIndex = 2;
+      _dialController.text = cleanNumber;
+      _activeCallNumber = cleanNumber;
+      _callSeconds = 0;
+    });
+    _callTimer?.cancel();
+    _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _callSeconds++);
+    });
+  }
+
+  void _endCall() {
+    _callTimer?.cancel();
+    final minutes = _callSeconds <= 60 ? 1 : (_callSeconds / 60).ceil();
+    final isPhilippines = _activeCallNumber
+        .replaceAll(' ', '')
+        .startsWith('+63');
+    final rate = isPhilippines ? 1.49 : 0.99;
+    final cost = minutes * rate > _balance ? _balance : minutes * rate;
+    setState(() {
+      _balance -= cost;
+      _calls.insert(
+        0,
+        CallItem(
+          name: 'Demo Call',
+          number: _activeCallNumber,
+          type: 'Outgoing',
+          time: 'Just now',
+          duration: _formatTime(_callSeconds),
+          recorded: _autoRecord,
+        ),
+      );
+      _activeCallNumber = '';
+      _callSeconds = 0;
+    });
+    _toast('Call ended. Demo charge: ${_money(cost)}');
+  }
+
+  Widget _sidebar({bool inDrawer = false}) {
+    return Container(
+      width: 286,
+      color: kEcallerPlum,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+              child: Row(
+                children: [
+                  const EcallerLogo(size: 54),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'E-Caller',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          'Cloud Phone',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (inDrawer)
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close, color: Colors.white),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => _selectPage(2),
+                  icon: const Icon(Icons.add_call),
+                  label: const Text('New Call'),
+                  style: FilledButton.styleFrom(backgroundColor: kEcallerPink),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                itemCount: _navItems.length,
+                itemBuilder: (context, index) {
+                  final item = _navItems[index];
+                  final selected = index == _selectedIndex;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: ListTile(
+                      dense: true,
+                      selected: selected,
+                      selectedTileColor: Colors.white24,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      leading: Icon(
+                        item.icon,
+                        color: selected ? Colors.white : Colors.white70,
+                      ),
+                      title: Text(
+                        item.title,
+                        style: TextStyle(
+                          color: selected ? Colors.white : Colors.white70,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      trailing: item.title == 'Callbox'
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: kEcallerPink,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                '3',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            )
+                          : null,
+                      onTap: () => _selectPage(index),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white12,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Balance',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        Text(
+                          _money(_balance),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            onPressed: () => _openPayment(),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: kEcallerPlum,
+                            ),
+                            child: const Text('Add Load'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: kEcallerPink,
+                        child: Text(
+                          widget.userName.substring(0, 1).toUpperCase(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.userName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              '${widget.accountType} account',
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Logout',
+                        onPressed: () {
+                          Navigator.of(context).pushReplacement(
+                            MaterialPageRoute(
+                              builder: (_) => const LoginPage(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.logout, color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pageShell(Widget child) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _statCard(String label, String value, String detail) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900),
+            ),
+            Text(detail, style: const TextStyle(color: Colors.black54)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _callTile(CallItem call) {
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: const Color(0xFFF3EAFF),
+          child: Text(call.name.substring(0, 1)),
+        ),
+        title: Text(
+          call.name,
+          style: const TextStyle(fontWeight: FontWeight.w900),
+        ),
+        subtitle: Text('${call.number} · ${call.time}'),
+        trailing: Wrap(
+          spacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Chip(label: Text(call.type)),
+            Chip(label: Text(call.duration)),
+            if (call.recorded) const Chip(label: Text('Recorded')),
+            IconButton(
+              tooltip: 'Call back',
+              onPressed: () => _startCall(call.number),
+              icon: const Icon(Icons.call, color: kEcallerPurple),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dashboardPage() {
+    final phMinutes = (_balance / 1.49).floor();
+    final intlMinutes = (_balance / 0.99).floor();
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(26),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(26),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF4B294F), kEcallerPlumLight, kEcallerPurple],
+              ),
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 20,
+              runSpacing: 18,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'CURRENT BALANCE',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    Text(
+                      _money(_balance),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 52,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      _balance > 0
+                          ? 'Estimated $phMinutes minutes to Philippines or $intlMinutes minutes to US/Canada/UK.'
+                          : 'Add load to see your estimated calling minutes.',
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 10,
+                  children: [
+                    FilledButton(
+                      onPressed: () => _openPayment(),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: kEcallerPlum,
+                      ),
+                      child: const Text('Add Load'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _selectPage(7),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white70),
+                      ),
+                      child: const Text('Choose Plan'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth > 900
+                  ? 4
+                  : constraints.maxWidth > 560
+                  ? 2
+                  : 1;
+              return GridView.count(
+                crossAxisCount: columns,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisSpacing: 14,
+                mainAxisSpacing: 14,
+                childAspectRatio: columns == 1 ? 2.4 : 1.45,
+                children: [
+                  _statCard('Calls today', '18', '12 answered · 3 missed'),
+                  _statCard('Minutes used', '74', 'Across all numbers'),
+                  _statCard('SMS', '26', '4 unread messages'),
+                  _statCard('Team online', '3 / 5', 'Agents ready for calls'),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final quickDial = Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Quick Dial',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                          Chip(
+                            label: Text(
+                              _autoRecord
+                                  ? 'Auto-record on'
+                                  : 'Auto-record off',
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _quickDialController,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                hintText: '+1 555 010 1234',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          FilledButton(
+                            onPressed: () =>
+                                _startCall(_quickDialController.text),
+                            child: const Text('Call'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => _selectPage(1),
+                            child: const Text('Open Callbox'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _selectPage(3),
+                            child: const Text('My Numbers'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _selectPage(5),
+                            child: const Text('Recordings'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _selectPage(7),
+                            child: const Text('Plans & Billing'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+              final attention = Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Needs your attention',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Missed call from Maria Santos'),
+                        trailing: TextButton(
+                          onPressed: () => _startCall('+63 917 555 0142'),
+                          child: const Text('Call back'),
+                        ),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Unread SMS from John Reyes'),
+                        trailing: TextButton(
+                          onPressed: () => _selectPage(1),
+                          child: const Text('Open'),
+                        ),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('New voicemail on your US number'),
+                        trailing: TextButton(
+                          onPressed: () => _selectPage(1),
+                          child: const Text('Listen'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+              if (constraints.maxWidth > 820) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: quickDial),
+                    const SizedBox(width: 16),
+                    Expanded(child: attention),
+                  ],
+                );
+              }
+              return Column(
+                children: [quickDial, const SizedBox(height: 16), attention],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Recent calls',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _selectPage(6),
+                child: const Text('View all'),
+              ),
+            ],
+          ),
+          ..._calls
+              .take(3)
+              .map(
+                (call) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _callTile(call),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _callboxPage() {
+    final items = [
+      (
+        'Maria Santos',
+        'Missed call · +63 917 555 0142',
+        Icons.call_missed,
+        'Call back',
+      ),
+      (
+        'John Reyes',
+        'SMS: “Please send the quotation today.”',
+        Icons.sms_outlined,
+        'Reply',
+      ),
+      (
+        'Voicemail',
+        'New voicemail on +1 555-0100',
+        Icons.voicemail_outlined,
+        'Listen',
+      ),
+    ];
+    return _pageShell(
+      Column(
+        children: [
+          const TextField(
+            decoration: InputDecoration(
+              hintText: 'Search calls, SMS and voicemail',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+          const SizedBox(height: 16),
+          ...items.map(
+            (item) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  leading: CircleAvatar(child: Icon(item.$3)),
+                  title: Text(
+                    item.$1,
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                  subtitle: Text(item.$2),
+                  trailing: TextButton(
+                    onPressed: () {
+                      if (item.$4 == 'Call back') {
+                        _startCall('+63 917 555 0142');
+                      } else {
+                        _toast('${item.$4} — demo action.');
+                      }
+                    },
+                    child: Text(item.$4),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dialerPage() {
+    final keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+    return _pageShell(
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final dialer = Card(
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: '+1 555-0100 · US Number',
+                    decoration: const InputDecoration(labelText: 'Call from'),
+                    items: const [
+                      DropdownMenuItem(
+                        value: '+1 555-0100 · US Number',
+                        child: Text('+1 555-0100 · US Number'),
+                      ),
+                      DropdownMenuItem(
+                        value: '+63 2 8555 0100 · PH Number',
+                        child: Text('+63 2 8555 0100 · PH Number'),
+                      ),
+                    ],
+                    onChanged: (_) {},
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _dialController,
+                    keyboardType: TextInputType.phone,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w900,
+                    ),
+                    decoration: const InputDecoration(hintText: 'Enter number'),
+                  ),
+                  const SizedBox(height: 16),
+                  GridView.count(
+                    crossAxisCount: 3,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 1.7,
+                    children: keys
+                        .map(
+                          (key) => OutlinedButton(
+                            onPressed: () {
+                              setState(() => _dialController.text += key);
+                            },
+                            child: Text(
+                              key,
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () =>
+                              setState(() => _dialController.clear()),
+                          child: const Text('Clear'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton.icon(
+                          onPressed: () => _startCall(_dialController.text),
+                          icon: const Icon(Icons.call),
+                          label: const Text('Call'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF16865C),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_activeCallNumber.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF3EAFF),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            'Calling $_activeCallNumber',
+                            style: const TextStyle(fontWeight: FontWeight.w900),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _formatTime(_callSeconds),
+                            style: const TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton(
+                                onPressed: () => _toast('Mute toggled.'),
+                                child: const Text('Mute'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => _toast('Hold toggled.'),
+                                child: const Text('Hold'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => _toast('Speaker toggled.'),
+                                child: const Text('Speaker'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => _toast('Recording toggled.'),
+                                child: const Text('Record'),
+                              ),
+                              OutlinedButton(
+                                onPressed: () => _toast('Transfer — demo.'),
+                                child: const Text('Transfer'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              onPressed: _endCall,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFFD92D20),
+                              ),
+                              child: const Text('End Call'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+          final info = Card(
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: const [
+                  Text(
+                    'Demo calling',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                  SizedBox(height: 10),
+                  Text(
+                    'This starter simulates a call and deducts balance using your Pay As You Go rates. Connect a telephony provider for real calls.',
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                  SizedBox(height: 16),
+                  Text('US / Canada / UK: \$0.99/min'),
+                  SizedBox(height: 8),
+                  Text('Philippines: \$1.49/min'),
+                  SizedBox(height: 8),
+                  Text(
+                    'A recording notice should play before real recorded calls.',
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (constraints.maxWidth > 860) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 3, child: dialer),
+                const SizedBox(width: 16),
+                Expanded(flex: 2, child: info),
+              ],
+            );
+          }
+          return Column(children: [dialer, const SizedBox(height: 16), info]);
+        },
+      ),
+    );
+  }
+
+  Widget _numbersPage() {
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'My Numbers',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _numbers.add({
+                      'number':
+                          '+1 555-01${_numbers.length.toString().padLeft(2, '0')}',
+                      'country': 'United States',
+                      'status': 'Demo',
+                      'assigned': 'Unassigned',
+                    });
+                  });
+                  _toast('Demo number added.');
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Add Number'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: _numbers
+                .map(
+                  (number) => SizedBox(
+                    width: 340,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Chip(label: Text(number['status']!)),
+                            const SizedBox(height: 12),
+                            Text(
+                              number['number']!,
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '${number['country']}\nAssigned to: ${number['assigned']}',
+                              style: const TextStyle(color: Colors.black54),
+                            ),
+                            const SizedBox(height: 16),
+                            OutlinedButton(
+                              onPressed: () =>
+                                  _toast('Settings for ${number['number']}'),
+                              child: const Text('Number Settings'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _contactsPage() {
+    final query = _contactSearchController.text.toLowerCase();
+    final visible = _contacts.where((contact) {
+      return '${contact['name']} ${contact['number']}'.toLowerCase().contains(
+        query,
+      );
+    }).toList();
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Contacts',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _toast('Add contact form — demo.'),
+                icon: const Icon(Icons.person_add_outlined),
+                label: const Text('Add Contact'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _contactSearchController,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'Search contacts',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (visible.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No contacts found.'),
+              ),
+            ),
+          ...visible.map(
+            (contact) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    child: Text(contact['name']!.substring(0, 1)),
+                  ),
+                  title: Text(
+                    contact['name']!,
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                  subtitle: Text('${contact['number']} · ${contact['note']}'),
+                  trailing: Wrap(
+                    spacing: 4,
+                    children: [
+                      IconButton(
+                        tooltip: 'Call',
+                        onPressed: () => _startCall(contact['number']!),
+                        icon: const Icon(Icons.call, color: kEcallerPurple),
+                      ),
+                      IconButton(
+                        tooltip: 'SMS',
+                        onPressed: () => _toast('SMS composer — demo.'),
+                        icon: const Icon(Icons.sms_outlined),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recordingCard({
+    required String title,
+    required String meta,
+    required String summary,
+    required List<String> keyPoints,
+    required List<String> actionItems,
+    required List<List<String>> transcript,
+  }) {
+    return Card(
+      child: ExpansionTile(
+        leading: CircleAvatar(
+          backgroundColor: kEcallerPurple,
+          child: IconButton(
+            onPressed: () => _toast('Demo recording player.'),
+            icon: const Icon(Icons.play_arrow, color: Colors.white),
+          ),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w900)),
+        subtitle: Text(meta),
+        childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFAF5FF),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: kEcallerBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'AI Summary',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(summary),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Key points',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      ...keyPoints.map((point) => Text('• $point')),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Action items',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      ...actionItems.map((item) => Text('• $item')),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Transcript',
+                  style: TextStyle(fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 8),
+                ...transcript.map(
+                  (line) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      children: [
+                        SizedBox(
+                          width: 110,
+                          child: Text(
+                            line[0],
+                            style: const TextStyle(fontWeight: FontWeight.w900),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 52,
+                          child: Text(
+                            line[1],
+                            style: const TextStyle(color: Colors.black54),
+                          ),
+                        ),
+                        SizedBox(width: 560, child: Text(line[2])),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recordingsPage() {
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Recordings',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                ),
+              ),
+              const Text('Auto-record'),
+              Switch(
+                value: _autoRecord,
+                onChanged: (value) => setState(() => _autoRecord = value),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _transcriptSearchController,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'Search transcripts',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _recordingCard(
+            title: 'John Reyes — Quotation follow-up',
+            meta: 'Today, 8:15 AM · 6:24 · +1 555-0100',
+            summary: 'John asked for the updated quotation and wants it sent today. He also asked about delivery time and payment terms.',
+            keyPoints: const [
+              'Updated quotation requested',
+              'Delivery schedule to confirm',
+              'Payment terms to include',
+            ],
+            actionItems: const [
+              'Send quotation today',
+              'Confirm delivery date',
+            ],
+            transcript: const [
+              [
+                'Agent',
+                '00:04',
+                'Hello John, this is E-Caller support. How can I help you?',
+              ],
+              [
+                'John Reyes',
+                '00:11',
+                'Hi, I am following up on the quotation you promised yesterday.',
+              ],
+              [
+                'Agent',
+                '00:20',
+                'Yes, we are finalizing it now and we can send it today.',
+              ],
+              [
+                'John Reyes',
+                '00:31',
+                'Please include the delivery schedule and payment terms.',
+              ],
+              [
+                'Agent',
+                '00:42',
+                'Of course. I will send the complete quotation this afternoon.',
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          _recordingCard(
+            title: 'Ana Cruz — Delivery schedule',
+            meta: 'Yesterday, 4:03 PM · 3:41 · +63 2 8555 0100',
+            summary: 'Ana confirmed the delivery schedule and requested a call one hour before arrival.',
+            keyPoints: const ['Delivery confirmed', 'Call before arrival'],
+            actionItems: const ['Notify Ana one hour before delivery'],
+            transcript: const [
+              [
+                'Agent',
+                '00:03',
+                'Hello Ana, I am calling to confirm tomorrow’s delivery.',
+              ],
+              [
+                'Ana Cruz',
+                '00:12',
+                'Yes, tomorrow morning is okay. Please call me one hour before arrival.',
+              ],
+              [
+                'Agent',
+                '00:24',
+                'Noted. We will call you before the delivery team leaves.',
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _historyPage() {
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Call History',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 16),
+          ..._calls.map(
+            (call) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _callTile(call),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _planCard(Plan plan) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (plan.popular)
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Chip(label: Text('Popular')),
+              ),
+            const SizedBox(height: 8),
+            Text(
+              plan.name,
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 8),
+            RichText(
+              text: TextSpan(
+                style: const TextStyle(color: Colors.black),
+                children: [
+                  TextSpan(
+                    text: '\$${plan.price.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontSize: 36,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  TextSpan(
+                    text: plan.unit,
+                    style: const TextStyle(color: Colors.black54),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            ...plan.features.map(
+              (feature) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.check_circle_outline,
+                      size: 19,
+                      color: kEcallerPurple,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(feature)),
+                  ],
+                ),
+              ),
+            ),
+            const Spacer(),
+            FilledButton(
+              onPressed: () => _openPayment(plan: plan),
+              child: const Text('Billing'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _billingPage() {
+    final plans = _plans[_planCountry]!;
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Plans & Billing',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Pay with GCash or Visa/Mastercard only.',
+                      style: TextStyle(color: Colors.black54),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _openPayment(),
+                icon: const Icon(Icons.add),
+                label: const Text('Add Load'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(
+                value: 'international',
+                label: Text('US / Canada / UK'),
+              ),
+              ButtonSegment(value: 'philippines', label: Text('Philippines')),
+            ],
+            selected: {_planCountry},
+            onSelectionChanged: (selection) {
+              setState(() => _planCountry = selection.first);
+            },
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth > 1000
+                  ? 4
+                  : constraints.maxWidth > 680
+                  ? 2
+                  : 1;
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: plans.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 14,
+                  childAspectRatio: columns == 1 ? 1.15 : 0.72,
+                ),
+                itemBuilder: (context, index) => _planCard(plans[index]),
+              );
+            },
+          ),
+          const SizedBox(height: 18),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Billing & Payment History',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_billing.isEmpty)
+                    const Text(
+                      'No payments yet.',
+                      style: TextStyle(color: Colors.black54),
+                    ),
+                  ..._billing.map(
+                    (item) => ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        item.description,
+                        style: const TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      subtitle: Text(
+                        '${item.date} · Ref ${item.reference}\nReceived — for payout to E-Caller owner (Mhang)',
+                      ),
+                      trailing: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            _money(item.amount),
+                            style: const TextStyle(fontWeight: FontWeight.w900),
+                          ),
+                          Text(item.method),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _teamPage() {
+    final members = [
+      (widget.userName, 'Owner', 'Online'),
+      ('Agent One', 'Sales', 'Online'),
+      ('Agent Two', 'Support', 'Away'),
+    ];
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Team & Agents',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _toast('Agent invite form — demo.'),
+                icon: const Icon(Icons.person_add_outlined),
+                label: const Text('Invite Agent'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ...members.map(
+            (member) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    child: Text(member.$1.substring(0, 1).toUpperCase()),
+                  ),
+                  title: Text(
+                    member.$1,
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                  subtitle: Text(member.$2),
+                  trailing: Chip(label: Text(member.$3)),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _ivrDropdown(String label, String value, List<String> options) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(labelText: label),
+      items: options
+          .map((option) => DropdownMenuItem(value: option, child: Text(option)))
+          .toList(),
+      onChanged: (_) {},
+    );
+  }
+
+  Widget _ivrPage() {
+    return _pageShell(
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'IVR Menu',
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '“Thank you for calling E-Caller. Please choose an option.”',
+                style: TextStyle(color: Colors.black54),
+              ),
+              const SizedBox(height: 18),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final fields = [
+                    _ivrDropdown('Press 1', 'Sales Team', const [
+                      'Sales Team',
+                      'Support Team',
+                      'Billing',
+                      'Voicemail',
+                    ]),
+                    _ivrDropdown('Press 2', 'Support Team', const [
+                      'Support Team',
+                      'Sales Team',
+                      'Billing',
+                      'Voicemail',
+                    ]),
+                    _ivrDropdown('Press 3', 'Billing', const [
+                      'Billing',
+                      'Sales Team',
+                      'Support Team',
+                      'Voicemail',
+                    ]),
+                    _ivrDropdown('After hours', 'Voicemail', const [
+                      'Voicemail',
+                      'Forward to mobile',
+                      'Play closed message',
+                    ]),
+                  ];
+                  if (constraints.maxWidth > 720) {
+                    return GridView.count(
+                      crossAxisCount: 2,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      crossAxisSpacing: 14,
+                      mainAxisSpacing: 14,
+                      childAspectRatio: 4.2,
+                      children: fields,
+                    );
+                  }
+                  return Column(
+                    children: fields
+                        .map(
+                          (field) => Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: field,
+                          ),
+                        )
+                        .toList(),
+                  );
+                },
+              ),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: () => _toast('IVR settings saved in demo.'),
+                child: const Text('Save IVR'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _analyticsPage() {
+    final bars = <(String, double)>[
+      ('Mon', 0.45),
+      ('Tue', 0.68),
+      ('Wed', 0.55),
+      ('Thu', 0.82),
+      ('Fri', 0.74),
+      ('Sat', 0.38),
+      ('Sun', 0.30),
+    ];
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth > 900
+                  ? 4
+                  : constraints.maxWidth > 560
+                  ? 2
+                  : 1;
+              return GridView.count(
+                crossAxisCount: columns,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisSpacing: 14,
+                mainAxisSpacing: 14,
+                childAspectRatio: columns == 1 ? 2.4 : 1.45,
+                children: [
+                  _statCard('Total calls', '428', 'Last 30 days'),
+                  _statCard('Answered', '91%', '390 answered calls'),
+                  _statCard('Avg. duration', '4:32', 'Minutes per call'),
+                  _statCard('SMS', '612', 'Sent and received'),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '7-day call activity',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    height: 260,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: bars
+                          .map(
+                            (bar) => Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    Container(
+                                      height: 210 * bar.$2,
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(14),
+                                        gradient: const LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            kEcallerPink,
+                                            kEcallerPurple,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      bar.$1,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _settingsPage() {
+    Widget setting(String title, bool value, ValueChanged<bool> onChanged) {
+      return SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+        value: value,
+        onChanged: onChanged,
+      );
+    }
+
+    return _pageShell(
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Settings',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 10),
+                setting(
+                  'Notifications',
+                  _notifications,
+                  (value) => setState(() => _notifications = value),
+                ),
+                setting(
+                  'Sound / Ringtone',
+                  _sound,
+                  (value) => setState(() => _sound = value),
+                ),
+                setting(
+                  'Auto-record calls',
+                  _autoRecord,
+                  (value) => setState(() => _autoRecord = value),
+                ),
+                setting(
+                  'Auto-transcribe recordings',
+                  _autoTranscribe,
+                  (value) => setState(() => _autoTranscribe = value),
+                ),
+                setting(
+                  'AI call summaries',
+                  _aiSummaries,
+                  (value) => setState(() => _aiSummaries = value),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  value: 'English',
+                  decoration: const InputDecoration(labelText: 'Language'),
+                  items: const [
+                    DropdownMenuItem(value: 'English', child: Text('English')),
+                    DropdownMenuItem(value: 'Tagalog', child: Text('Tagalog')),
+                  ],
+                  onChanged: (_) {},
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: () => _toast('Settings saved in demo.'),
+                  child: const Text('Save Settings'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _supportPage() {
+    final actions = [
+      (
+        'Chat with Support',
+        'Message the E-Caller support team.',
+        Icons.chat_outlined,
+      ),
+      ('Email Us', 'Send your concern by email.', Icons.email_outlined),
+      ('Call Us', 'Talk to support by phone.', Icons.call_outlined),
+    ];
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: actions
+                .map(
+                  (action) => SizedBox(
+                    width: 340,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(action.$3, color: kEcallerPurple, size: 30),
+                            const SizedBox(height: 12),
+                            Text(
+                              action.$1,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              action.$2,
+                              style: const TextStyle(color: Colors.black54),
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                              onPressed: () => _toast('Support action — demo.'),
+                              child: const Text('Open'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: const [
+                  Text(
+                    'FAQ',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                  ExpansionTile(
+                    title: Text('How do I add load?'),
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Text(
+                          'Go to Plans & Billing, click Add Load, type the amount, then pay using GCash or Visa/Mastercard.',
+                        ),
+                      ),
+                    ],
+                  ),
+                  ExpansionTile(
+                    title: Text('Why can I not make a call?'),
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Text(
+                          'Check your balance, internet connection and the country code of the number.',
+                        ),
+                      ),
+                    ],
+                  ),
+                  ExpansionTile(
+                    title: Text('What does the recording transcript show?'),
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Text(
+                          'It shows what both speakers said, with speaker labels and timestamps. The AI summary shows key points and action items.',
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _currentPage() {
+    switch (_selectedIndex) {
+      case 0:
+        return _dashboardPage();
+      case 1:
+        return _callboxPage();
+      case 2:
+        return _dialerPage();
+      case 3:
+        return _numbersPage();
+      case 4:
+        return _contactsPage();
+      case 5:
+        return _recordingsPage();
+      case 6:
+        return _historyPage();
+      case 7:
+        return _billingPage();
+      case 8:
+        return _teamPage();
+      case 9:
+        return _ivrPage();
+      case 10:
+        return _analyticsPage();
+      case 11:
+        return _settingsPage();
+      default:
+        return _supportPage();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = _navItems[_selectedIndex];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+        final bottomIndex = switch (_selectedIndex) {
+          0 => 0,
+          1 => 1,
+          2 => 2,
+          7 => 3,
+          _ => 4,
+        };
+        return Scaffold(
+          key: _scaffoldKey,
+          drawer: isWide ? null : Drawer(child: _sidebar(inDrawer: true)),
+          appBar: AppBar(
+            backgroundColor: kEcallerBg,
+            surfaceTintColor: Colors.transparent,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  style: const TextStyle(fontWeight: FontWeight.w900),
+                ),
+                Text(
+                  item.subtitle,
+                  style: const TextStyle(color: Colors.black54, fontSize: 13),
+                ),
+              ],
+            ),
+            actions: [
+              if (isWide)
+                const Chip(
+                  avatar: Icon(
+                    Icons.circle,
+                    color: Color(0xFF16865C),
+                    size: 11,
+                  ),
+                  label: Text('Line online'),
+                ),
+              IconButton(
+                tooltip: 'Notifications',
+                onPressed: () => _toast('No new notifications.'),
+                icon: const Icon(Icons.notifications_outlined),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+          body: isWide
+              ? Row(
+                  children: [
+                    _sidebar(),
+                    Expanded(child: _currentPage()),
+                  ],
+                )
+              : _currentPage(),
+          bottomNavigationBar: isWide
+              ? null
+              : NavigationBar(
+                  selectedIndex: bottomIndex,
+                  onDestinationSelected: (index) {
+                    if (index == 4) {
+                      _scaffoldKey.currentState?.openDrawer();
+                      return;
+                    }
+                    _selectPage([0, 1, 2, 7][index]);
+                  },
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.dashboard_outlined),
+                      label: 'Home',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.inbox_outlined),
+                      label: 'Callbox',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.dialpad_outlined),
+                      label: 'Dialer',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.receipt_long_outlined),
+                      label: 'Billing',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.more_horiz),
+                      label: 'More',
+                    ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}
+
+class PaymentResult {
+  const PaymentResult({
+    required this.amount,
+    required this.method,
+    required this.description,
+    required this.reference,
+    required this.isLoad,
+  });
+
+  final double amount;
+  final String method;
+  final String description;
+  final String reference;
+  final bool isLoad;
+}
+
+class PaymentPage extends StatefulWidget {
+  const PaymentPage({super.key, this.plan});
+
+  final Plan? plan;
+
+  @override
+  State<PaymentPage> createState() => _PaymentPageState();
+}
+
+class _PaymentPageState extends State<PaymentPage> {
+  final TextEditingController _amountController = TextEditingController();
+  final TextEditingController _gcashNameController = TextEditingController();
+  final TextEditingController _gcashMobileController = TextEditingController();
+  final TextEditingController _cardNameController = TextEditingController();
+  final TextEditingController _cardNumberController = TextEditingController();
+  final TextEditingController _cardExpiryController = TextEditingController();
+  final TextEditingController _cardCvvController = TextEditingController();
+  final TextEditingController _billingEmailController = TextEditingController();
+
+  String _method = 'gcash';
+  bool _processing = false;
+  PaymentResult? _success;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.plan != null) {
+      _amountController.text = widget.plan!.price.toStringAsFixed(2);
+    }
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _gcashNameController.dispose();
+    _gcashMobileController.dispose();
+    _cardNameController.dispose();
+    _cardNumberController.dispose();
+    _cardExpiryController.dispose();
+    _cardCvvController.dispose();
+    _billingEmailController.dispose();
+    super.dispose();
+  }
+
+  String _digits(String value) => value.replaceAll(RegExp(r'\D'), '');
+
+  Future<void> _pay() async {
+    final amount = double.tryParse(_amountController.text.trim()) ?? 0;
+    String? error;
+    var methodLabel = 'GCash';
+
+    if (amount <= 0) {
+      error = 'Please type a valid amount.';
+    } else if (_method == 'gcash') {
+      if (_gcashNameController.text.trim().isEmpty) {
+        error = 'Please enter the GCash account name.';
+      } else if (_digits(_gcashMobileController.text).length < 10) {
+        error = 'Please enter a valid GCash mobile number.';
+      }
+    } else {
+      final cardDigits = _digits(_cardNumberController.text);
+      if (_cardNameController.text.trim().isEmpty) {
+        error = 'Please enter the full name on the card.';
+      } else if (cardDigits.length < 15) {
+        error = 'Please enter a valid Visa or Mastercard number.';
+      } else if (!RegExp(r'^\d{2}/\d{2}$')
+          .hasMatch(_cardExpiryController.text.trim())) {
+        error = 'Please enter expiry as MM/YY.';
+      } else if (_digits(_cardCvvController.text).length < 3) {
+        error = 'Please enter the CVV.';
+      } else if (!_billingEmailController.text.contains('@')) {
+        error = 'Please enter a valid billing email.';
+      } else {
+        final brand = cardDigits.startsWith('4') ? 'Visa' : 'Mastercard';
+        methodLabel =
+            '$brand •••• ${cardDigits.substring(cardDigits.length - 4)}';
+      }
+    }
+
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+
+    setState(() {
+      _error = null;
+      _processing = true;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 1600));
+    if (!mounted) return;
+
+    final reference =
+        'EC-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    final result = PaymentResult(
+      amount: amount,
+      method: methodLabel,
+      description: widget.plan == null
+          ? 'Add Load'
+          : '${widget.plan!.name} plan payment',
+      reference: reference,
+      isLoad: widget.plan == null,
+    );
+    setState(() {
+      _processing = false;
+      _success = result;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPlan = widget.plan != null;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isPlan ? '${widget.plan!.name} Plan' : 'Add Load'),
+      ),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(26),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: EcallerLogo(size: 72),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      isPlan ? '${widget.plan!.name} Plan' : 'E-Caller Payment',
+                      style: const TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      isPlan
+                          ? 'Pay for your E-Caller ${widget.plan!.name} plan${widget.plan!.unit}.'
+                          : 'Type the amount you want to add to your E-Caller balance.',
+                      style: const TextStyle(color: Colors.black54),
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _amountController,
+                      readOnly: isPlan,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Amount (USD)',
+                        hintText: 'Type amount',
+                        prefixText: '\$ ',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: 'gcash',
+                          label: Text('GCash'),
+                          icon: Icon(Icons.account_balance_wallet_outlined),
+                        ),
+                        ButtonSegment(
+                          value: 'card',
+                          label: Text('Visa / Mastercard'),
+                          icon: Icon(Icons.credit_card_outlined),
+                        ),
+                      ],
+                      selected: {_method},
+                      onSelectionChanged: _processing || _success != null
+                          ? null
+                          : (selection) {
+                              setState(() => _method = selection.first);
+                            },
+                    ),
+                    const SizedBox(height: 18),
+                    if (_method == 'gcash') ...[
+                      TextField(
+                        controller: _gcashNameController,
+                        decoration: const InputDecoration(
+                          labelText: 'GCash account name',
+                          hintText: 'Full name',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _gcashMobileController,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'GCash mobile number',
+                          hintText: '09XX XXX XXXX',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'In production, the customer authorizes payment inside GCash through the payment gateway.',
+                        style: TextStyle(color: Colors.black54, fontSize: 12),
+                      ),
+                    ] else ...[
+                      TextField(
+                        controller: _cardNameController,
+                        decoration: const InputDecoration(
+                          labelText: 'Full name / Name on card',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _cardNumberController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Card number',
+                          hintText: '1234 5678 9012 3456',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _cardExpiryController,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Expiry date',
+                                hintText: 'MM/YY',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: TextField(
+                              controller: _cardCvvController,
+                              obscureText: true,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'CVV',
+                                hintText: '123',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _billingEmailController,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Billing email',
+                          hintText: 'you@example.com',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Demo only. In production, use the gateway’s secure card fields and never store the full card number or CVV.',
+                        style: TextStyle(color: Colors.black54, fontSize: 12),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        _error!,
+                        style: const TextStyle(
+                          color: Color(0xFFD92D20),
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    if (_processing) ...[
+                      const Center(child: CircularProgressIndicator()),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Processing payment…',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      const Text(
+                        'Please do not close this window.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                    ] else if (_success != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE9F8F1),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          'Payment successful!\n'
+                          'Amount: \$${_success!.amount.toStringAsFixed(2)}\n'
+                          'Method: ${_success!.method}\n'
+                          'Reference: ${_success!.reference}\n'
+                          'Status: Received — for payout to E-Caller owner (Mhang).\n'
+                          'Demo only — no real money was charged.',
+                          style: const TextStyle(
+                            color: Color(0xFF0D5C3D),
+                            height: 1.55,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => Navigator.of(context).pop(_success),
+                        child: const Text('Done'),
+                      ),
+                    ] else
+                      FilledButton(
+                        onPressed: _pay,
+                        child: const Text('Pay Now'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
