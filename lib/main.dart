@@ -294,6 +294,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   final TextEditingController _companyNumberController = TextEditingController();
   final TextEditingController _licenseController = TextEditingController();
   String _country = 'Philippines';
+  bool _licenseUploaded = false;
   String _accountType = 'Personal';
   String _idType = 'National ID';
 
@@ -315,6 +316,20 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   void _finish() {
+    if (_accountType == 'Business' &&
+        (_companyNameController.text.trim().isEmpty ||
+            _companyNumberController.text.trim().isEmpty ||
+            _licenseController.text.trim().isEmpty ||
+            !_licenseUploaded)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Complete Business Verification first: company name, company number, license number, and uploaded license.',
+          ),
+        ),
+      );
+      return;
+    }
     final name = _accountType == 'Business'
         ? (_companyNameController.text.trim().isEmpty ? 'Business' : _companyNameController.text.trim())
         : (_nameController.text.trim().isEmpty ? 'Guest' : _nameController.text.trim());
@@ -474,7 +489,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       const SizedBox(height: 14),
                       TextField(controller: _licenseController, decoration: InputDecoration(labelText: _country == 'United States' ? 'EIN / Business license number' : 'Business license / registration number', prefixIcon: const Icon(Icons.verified_outlined))),
                       const SizedBox(height: 10),
-                      OutlinedButton.icon(onPressed: () {}, icon: const Icon(Icons.upload_file_outlined), label: const Text('Upload business license')),
+                      OutlinedButton.icon(
+                        onPressed: () => setState(() => _licenseUploaded = true),
+                        icon: Icon(_licenseUploaded ? Icons.check_circle_outline : Icons.upload_file_outlined),
+                        label: Text(_licenseUploaded ? 'Business license attached' : 'Upload business license'),
+                      ),
                     ],
                     const SizedBox(height: 22),
                     FilledButton(
