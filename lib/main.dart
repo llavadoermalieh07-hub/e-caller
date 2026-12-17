@@ -2806,7 +2806,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                       physics: const NeverScrollableScrollPhysics(),
                       crossAxisSpacing: 14,
                       mainAxisSpacing: 14,
-                      childAspectRatio: 4.2,
+                      childAspectRatio: 6.5,
                       children: fields,
                     );
                   }
@@ -2858,7 +2858,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     } else if (destination == 'Play closed message') {
       _toast('Playing closed message to caller.');
     } else {
-      setState(() => _selectedIndex = 8);
+      setState(() => _selectedIndex = widget.accountType == 'Business' ? 8 : 12);
       _toast('Routing caller to $destination.');
     }
   }
