@@ -584,7 +584,6 @@ class _EcallerHomeState extends State<EcallerHome> {
     'Press 2': 'Support Team',
     'Press 3': 'Billing',
     'After hours': 'Voicemail',
-    'After hours': 'Voicemail',
   };
   final List<Map<String, String>> _invitedAgents = [];
 
@@ -1559,166 +1558,170 @@ class _EcallerHomeState extends State<EcallerHome> {
               child: Card(
                 child: Padding(
                   padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: _numbers.any((n) => n['number'] == _callFrom)
-                        ? _callFrom
-                        : _numbers.first['number'],
-                    decoration: const InputDecoration(labelText: 'Call from'),
-                    items: _numbers
-                        .map(
-                          (n) => DropdownMenuItem(
-                            value: n['number'],
-                            child: Text(
-                              "${n['number']} · ${n['country']}",
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null) setState(() => _callFrom = value);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _dialController,
-                    keyboardType: TextInputType.phone,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                    ),
-                    decoration: const InputDecoration(hintText: 'Enter number'),
-                  ),
-                  const SizedBox(height: 12),
-                  GridView.count(
-                    crossAxisCount: 3,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    childAspectRatio: 2.1,
-                    children: keys
-                        .map(
-                          (key) => OutlinedButton(
-                            onPressed: () {
-                              setState(() => _dialController.text += key);
-                            },
-                            child: Text(
-                              key,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () =>
-                              setState(() => _dialController.clear()),
-                          child: const Text('Clear'),
+                      DropdownButtonFormField<String>(
+                        value: _numbers.any((n) => n['number'] == _callFrom)
+                            ? _callFrom
+                            : _numbers.first['number'],
+                        decoration: const InputDecoration(
+                          labelText: 'Call from',
+                        ),
+                        items: _numbers
+                            .map(
+                              (n) => DropdownMenuItem(
+                                value: n['number'],
+                                child: Text("${n['number']} · ${n['country']}"),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (value) {
+                          if (value != null) setState(() => _callFrom = value);
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _dialController,
+                        keyboardType: TextInputType.phone,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Enter number',
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: FilledButton.icon(
-                          onPressed: () => _startCall(_dialController.text),
-                          icon: const Icon(Icons.call),
-                          label: const Text('Call'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF16865C),
-                          ),
-                        ),
+                      const SizedBox(height: 12),
+                      GridView.count(
+                        crossAxisCount: 3,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                        childAspectRatio: 2.1,
+                        children: keys
+                            .map(
+                              (key) => OutlinedButton(
+                                onPressed: () {
+                                  setState(() => _dialController.text += key);
+                                },
+                                child: Text(
+                                  key,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
                       ),
-                    ],
-                  ),
-                  if (_activeCallNumber.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    Container(
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF3EAFF),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Column(
+                      const SizedBox(height: 16),
+                      Row(
                         children: [
-                          Text(
-                            'Calling $_activeCallNumber',
-                            style: const TextStyle(fontWeight: FontWeight.w900),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            _formatTime(_callSeconds),
-                            style: const TextStyle(
-                              fontSize: 32,
-                              fontWeight: FontWeight.w900,
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () =>
+                                  setState(() => _dialController.clear()),
+                              child: const Text('Clear'),
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            alignment: WrapAlignment.center,
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              OutlinedButton(
-                                onPressed: () =>
-                                    setState(() => _muted = !_muted),
-                                child: Text(_muted ? 'Unmute' : 'Mute'),
-                              ),
-                              OutlinedButton(
-                                onPressed: () =>
-                                    setState(() => _onHold = !_onHold),
-                                child: Text(_onHold ? 'Resume' : 'Hold'),
-                              ),
-                              OutlinedButton(
-                                onPressed: () =>
-                                    setState(() => _speaker = !_speaker),
-                                child: Text(
-                                  _speaker ? 'Speaker On' : 'Speaker',
-                                ),
-                              ),
-                              OutlinedButton(
-                                onPressed: () => setState(
-                                  () => _recordingCall = !_recordingCall,
-                                ),
-                                child: Text(
-                                  _recordingCall ? 'Recording' : 'Record',
-                                ),
-                              ),
-                              OutlinedButton(
-                                onPressed: _showTransfer,
-                                child: const Text('Transfer'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton(
-                              onPressed: _endCall,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton.icon(
+                              onPressed: () => _startCall(_dialController.text),
+                              icon: const Icon(Icons.call),
+                              label: const Text('Call'),
                               style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFFD92D20),
+                                backgroundColor: const Color(0xFF16865C),
                               ),
-                              child: const Text('End Call'),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ],
+                      if (_activeCallNumber.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3EAFF),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                'Calling $_activeCallNumber',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _formatTime(_callSeconds),
+                                style: const TextStyle(
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton(
+                                    onPressed: () =>
+                                        setState(() => _muted = !_muted),
+                                    child: Text(_muted ? 'Unmute' : 'Mute'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () =>
+                                        setState(() => _onHold = !_onHold),
+                                    child: Text(_onHold ? 'Resume' : 'Hold'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () =>
+                                        setState(() => _speaker = !_speaker),
+                                    child: Text(
+                                      _speaker ? 'Speaker On' : 'Speaker',
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => setState(
+                                      () => _recordingCall = !_recordingCall,
+                                    ),
+                                    child: Text(
+                                      _recordingCall ? 'Recording' : 'Record',
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: _showTransfer,
+                                    child: const Text('Transfer'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  onPressed: _endCall,
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFD92D20),
+                                  ),
+                                  child: const Text('End Call'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             ),
           );
           final info = Card(
@@ -1763,7 +1766,6 @@ class _EcallerHomeState extends State<EcallerHome> {
       ),
     );
   }
-
 
   Future<void> _showCallboxReply() async {
     final message = TextEditingController();
@@ -1840,10 +1842,7 @@ class _EcallerHomeState extends State<EcallerHome> {
               DropdownMenuItem(value: 'Main line', child: Text('Main line')),
               DropdownMenuItem(value: 'Support', child: Text('Support')),
               DropdownMenuItem(value: 'Sales', child: Text('Sales')),
-              DropdownMenuItem(
-                value: 'Unassigned',
-                child: Text('Unassigned'),
-              ),
+              DropdownMenuItem(value: 'Unassigned', child: Text('Unassigned')),
             ],
             onChanged: (value) {
               if (value != null) setDialogState(() => assigned = value);
@@ -1943,9 +1942,7 @@ class _EcallerHomeState extends State<EcallerHome> {
         content: TextField(
           controller: message,
           maxLines: 4,
-          decoration: const InputDecoration(
-            hintText: 'How can we help you?',
-          ),
+          decoration: const InputDecoration(hintText: 'How can we help you?'),
         ),
         actions: [
           TextButton(
@@ -2056,23 +2053,43 @@ class _EcallerHomeState extends State<EcallerHome> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: name, decoration: const InputDecoration(labelText: 'Full name')),
-            TextField(controller: number, decoration: const InputDecoration(labelText: 'Phone number'), keyboardType: TextInputType.phone),
-            TextField(controller: note, decoration: const InputDecoration(labelText: 'Note (optional)')),
+            TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Full name'),
+            ),
+            TextField(
+              controller: number,
+              decoration: const InputDecoration(labelText: 'Phone number'),
+              keyboardType: TextInputType.phone,
+            ),
+            TextField(
+              controller: note,
+              decoration: const InputDecoration(labelText: 'Note (optional)'),
+            ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
         ],
       ),
     );
-    if (saved == true && name.text.trim().isNotEmpty && number.text.trim().isNotEmpty) {
-      setState(() => _contacts.insert(0, {
-        'name': name.text.trim(),
-        'number': number.text.trim(),
-        'note': note.text.trim().isEmpty ? 'Contact' : note.text.trim(),
-      }));
+    if (saved == true &&
+        name.text.trim().isNotEmpty &&
+        number.text.trim().isNotEmpty) {
+      setState(
+        () => _contacts.insert(0, {
+          'name': name.text.trim(),
+          'number': number.text.trim(),
+          'note': note.text.trim().isEmpty ? 'Contact' : note.text.trim(),
+        }),
+      );
       _toast('Contact saved.');
     }
   }
@@ -2086,11 +2103,19 @@ class _EcallerHomeState extends State<EcallerHome> {
         content: TextField(
           controller: message,
           maxLines: 4,
-          decoration: InputDecoration(hintText: 'Message to ${contact['number']}'),
+          decoration: InputDecoration(
+            hintText: 'Message to ${contact['number']}',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Send')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Send'),
+          ),
         ],
       ),
     );
