@@ -315,9 +315,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   void _finish() {
-    final name = _nameController.text.trim().isEmpty
-        ? 'Guest'
-        : _nameController.text.trim();
+    final name = _accountType == 'Business'
+        ? (_companyNameController.text.trim().isEmpty ? 'Business' : _companyNameController.text.trim())
+        : (_nameController.text.trim().isEmpty ? 'Guest' : _nameController.text.trim());
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => EcallerHome(userName: name, accountType: _accountType, photoUrl: widget.photoUrl),
@@ -403,6 +403,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         ),
                       ],
                     ),
+                    if (_accountType == 'Personal') ...[
                     const SizedBox(height: 18),
                     TextField(
                       controller: _nameController,
@@ -455,6 +456,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         hintText: 'Enter only when required',
                       ),
                     ),
+                    ],
                     if (_accountType == 'Business') ...[
                       const SizedBox(height: 18),
                       const Text('Business verification', style: TextStyle(fontWeight: FontWeight.w900)),
@@ -631,6 +633,10 @@ class _EcallerHomeState extends State<EcallerHome> {
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
+  List<int> get _visibleNavIndexes => [
+    for (var i = 0; i < _navItems.length; i++)
+      if (widget.accountType == 'Business' || _navItems[i].title != 'Team & Agents') i,
+  ];
   double _balance = 0;
   String _planCountry = 'international';
   bool _autoRecord = true;
@@ -955,8 +961,9 @@ class _EcallerHomeState extends State<EcallerHome> {
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                itemCount: _navItems.length,
-                itemBuilder: (context, index) {
+                itemCount: _visibleNavIndexes.length,
+                itemBuilder: (context, visibleIndex) {
+                  final index = _visibleNavIndexes[visibleIndex];
                   final item = _navItems[index];
                   final selected = index == _selectedIndex;
                   return Padding(
