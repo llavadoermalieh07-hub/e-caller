@@ -737,6 +737,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
     if (result == null || !mounted) return;
     setState(() {
+      _selectedIndex = 2;
       if (result.isLoad) _balance += result.amount;
       _billing.insert(
         0,
