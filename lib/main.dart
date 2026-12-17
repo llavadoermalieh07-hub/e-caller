@@ -1810,6 +1810,61 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
+  Future<void> _showAddContact() async {
+    final name = TextEditingController();
+    final number = TextEditingController();
+    final note = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add Contact'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'Full name')),
+            TextField(controller: number, decoration: const InputDecoration(labelText: 'Phone number'), keyboardType: TextInputType.phone),
+            TextField(controller: note, decoration: const InputDecoration(labelText: 'Note (optional)')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (saved == true && name.text.trim().isNotEmpty && number.text.trim().isNotEmpty) {
+      setState(() => _contacts.insert(0, {
+        'name': name.text.trim(),
+        'number': number.text.trim(),
+        'note': note.text.trim().isEmpty ? 'Contact' : note.text.trim(),
+      }));
+      _toast('Contact saved.');
+    }
+  }
+
+  Future<void> _showSmsComposer(Map<String, String> contact) async {
+    final message = TextEditingController();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('SMS to ${contact['name']}'),
+        content: TextField(
+          controller: message,
+          maxLines: 4,
+          decoration: InputDecoration(hintText: 'Message to ${contact['number']}'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Send')),
+        ],
+      ),
+    );
+    if (sent == true && message.text.trim().isNotEmpty) {
+      setState(() => _chatMessages.add(message.text.trim()));
+      _toast('SMS sent to ${contact['name']} (demo).');
+    }
+  }
+
   Widget _contactsPage() {
     final query = _contactSearchController.text.toLowerCase();
     final visible = _contacts.where((contact) {
@@ -1830,7 +1885,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: () => _toast('Add contact form — demo.'),
+                onPressed: _showAddContact,
                 icon: const Icon(Icons.person_add_outlined),
                 label: const Text('Add Contact'),
               ),
@@ -1876,7 +1931,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                       ),
                       IconButton(
                         tooltip: 'SMS',
-                        onPressed: () => _toast('SMS composer — demo.'),
+                        onPressed: () => _showSmsComposer(contact),
                         icon: const Icon(Icons.sms_outlined),
                       ),
                     ],
