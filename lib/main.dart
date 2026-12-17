@@ -562,6 +562,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   bool _voicemailPlaying = false;
   int _voicemailSeconds = 0;
   Timer? _voicemailTimer;
+  String _playingRecording = '';
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
@@ -1955,11 +1956,17 @@ class _EcallerHomeState extends State<EcallerHome> {
   }) {
     return Card(
       child: ExpansionTile(
+        initiallyExpanded: true,
         leading: CircleAvatar(
           backgroundColor: kEcallerPurple,
           child: IconButton(
-            onPressed: () => _toast('Demo recording player.'),
-            icon: const Icon(Icons.play_arrow, color: Colors.white),
+            onPressed: () => setState(
+              () => _playingRecording = _playingRecording == title ? '' : title,
+            ),
+            icon: Icon(
+              _playingRecording == title ? Icons.pause : Icons.play_arrow,
+              color: Colors.white,
+            ),
           ),
         ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w900)),
@@ -2005,7 +2012,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'Transcript',
+                  'Transcript — both speakers',
                   style: TextStyle(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 8),
