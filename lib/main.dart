@@ -556,6 +556,8 @@ class _EcallerHomeState extends State<EcallerHome> {
       TextEditingController();
   final TextEditingController _transcriptSearchController =
       TextEditingController();
+  final TextEditingController _replyController = TextEditingController();
+  final List<String> _chatMessages = ['Please send the quotation today.'];
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
@@ -713,6 +715,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     _dialController.dispose();
     _contactSearchController.dispose();
     _transcriptSearchController.dispose();
+    _replyController.dispose();
     _callTimer?.cancel();
     super.dispose();
   }
@@ -1361,6 +1364,67 @@ class _EcallerHomeState extends State<EcallerHome> {
             ),
           ),
           const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'John Reyes · SMS',
+                    style: TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 12),
+                  ..._chatMessages.map(
+                    (message) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Align(
+                        alignment: message == _chatMessages.first
+                            ? Alignment.centerLeft
+                            : Alignment.centerRight,
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: message == _chatMessages.first
+                                ? const Color(0xFFF3E8FF)
+                                : kEcallerPink,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Text(
+                            message,
+                            style: TextStyle(
+                              color: message == _chatMessages.first
+                                  ? Colors.black87
+                                  : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _replyController,
+                          decoration: const InputDecoration(
+                            hintText: 'Write a reply...',
+                          ),
+                          onSubmitted: (_) => _sendReply(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _sendReply,
+                        child: const Text('Send'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
           ...items.map(
             (item) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -1389,6 +1453,15 @@ class _EcallerHomeState extends State<EcallerHome> {
         ],
       ),
     );
+  }
+
+  void _sendReply() {
+    final text = _replyController.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      _chatMessages.add(text);
+      _replyController.clear();
+    });
   }
 
   Widget _dialerPage() {
