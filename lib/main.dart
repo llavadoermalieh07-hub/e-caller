@@ -1395,9 +1395,12 @@ class _EcallerHomeState extends State<EcallerHome> {
     return _pageShell(
       LayoutBuilder(
         builder: (context, constraints) {
-          final dialer = Card(
-            child: Padding(
-              padding: const EdgeInsets.all(22),
+          final dialer = Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1422,19 +1425,19 @@ class _EcallerHomeState extends State<EcallerHome> {
                     keyboardType: TextInputType.phone,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      fontSize: 26,
+                      fontSize: 22,
                       fontWeight: FontWeight.w900,
                     ),
                     decoration: const InputDecoration(hintText: 'Enter number'),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   GridView.count(
                     crossAxisCount: 3,
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 1.7,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    childAspectRatio: 2.1,
                     children: keys
                         .map(
                           (key) => OutlinedButton(
@@ -1444,7 +1447,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                             child: Text(
                               key,
                               style: const TextStyle(
-                                fontSize: 22,
+                                fontSize: 18,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
@@ -1542,7 +1545,9 @@ class _EcallerHomeState extends State<EcallerHome> {
                     ),
                   ],
                 ],
+                ),
               ),
+            ),
             ),
           );
           final info = Card(
