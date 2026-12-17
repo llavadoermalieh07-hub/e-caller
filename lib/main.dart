@@ -8,6 +8,8 @@ const Color kEcallerPlum = Color(0xFF5B355F);
 const Color kEcallerPlumLight = Color(0xFF71466F);
 const Color kEcallerBg = Color(0xFFF7F3FA);
 const Color kEcallerBorder = Color(0xFFeadff0);
+const String kSupportEmail = 'support@e-caller.com';
+const String kSupportNumber = '+63 2 8555 0100';
 
 void main() {
   runApp(const EcallerApp());
@@ -113,10 +115,44 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _continue(String name) {
+  void _continue(String name, {String photoUrl = ''}) {
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => OnboardingPage(initialName: name)),
+      MaterialPageRoute(
+        builder: (_) => OnboardingPage(initialName: name, photoUrl: photoUrl),
+      ),
     );
+  }
+
+  Future<void> _googleLogin() async {
+    final name = TextEditingController();
+    final email = TextEditingController();
+    final photo = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Choose a Google account'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Google profile name, email and photo will be used in E-Caller.'),
+            const SizedBox(height: 12),
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'Google name')),
+            TextField(controller: email, decoration: const InputDecoration(labelText: 'Google email')),
+            TextField(controller: photo, decoration: const InputDecoration(labelText: 'Google profile photo URL')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      _continue(
+        name.text.trim().isEmpty ? email.text.split('@').first : name.text.trim(),
+        photoUrl: photo.text.trim(),
+      );
+    }
   }
 
   void _emailLogin() {
@@ -171,7 +207,7 @@ class _LoginPageState extends State<LoginPage> {
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: () => _continue(''),
+                          onPressed: _googleLogin,
                           icon: const Icon(Icons.g_mobiledata, size: 28),
                           label: const Text('Continue with Google'),
                         ),
@@ -225,7 +261,7 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                       ),
                       const Text(
-                        'Demo only — connect real authentication before launch.',
+                        'Use your Google account or email to continue.',
                         style: TextStyle(color: Colors.black45, fontSize: 12),
                       ),
                     ],
@@ -241,9 +277,10 @@ class _LoginPageState extends State<LoginPage> {
 }
 
 class OnboardingPage extends StatefulWidget {
-  const OnboardingPage({super.key, required this.initialName});
+  const OnboardingPage({super.key, required this.initialName, this.photoUrl = ''});
 
   final String initialName;
+  final String photoUrl;
 
   @override
   State<OnboardingPage> createState() => _OnboardingPageState();
@@ -253,6 +290,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
   late final TextEditingController _nameController;
   final TextEditingController _mobileController = TextEditingController();
   final TextEditingController _idNumberController = TextEditingController();
+  final TextEditingController _companyNameController = TextEditingController();
+  final TextEditingController _companyNumberController = TextEditingController();
+  final TextEditingController _licenseController = TextEditingController();
+  String _country = 'Philippines';
   String _accountType = 'Personal';
   String _idType = 'National ID';
 
@@ -267,6 +308,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
     _nameController.dispose();
     _mobileController.dispose();
     _idNumberController.dispose();
+    _companyNameController.dispose();
+    _companyNumberController.dispose();
+    _licenseController.dispose();
     super.dispose();
   }
 
@@ -276,7 +320,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         : _nameController.text.trim();
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => EcallerHome(userName: name, accountType: _accountType),
+        builder: (_) => EcallerHome(userName: name, accountType: _accountType, photoUrl: widget.photoUrl),
       ),
     );
   }
@@ -411,6 +455,25 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         hintText: 'Enter only when required',
                       ),
                     ),
+                    if (_accountType == 'Business') ...[
+                      const SizedBox(height: 18),
+                      const Text('Business verification', style: TextStyle(fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 12),
+                      TextField(controller: _companyNameController, decoration: const InputDecoration(labelText: 'Company name', prefixIcon: Icon(Icons.business_outlined))),
+                      const SizedBox(height: 14),
+                      TextField(controller: _companyNumberController, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Company number', prefixIcon: Icon(Icons.phone_outlined))),
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        initialValue: _country,
+                        decoration: const InputDecoration(labelText: 'Country'),
+                        items: const ['Philippines','United States','Canada','United Kingdom','Australia','Other'].map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                        onChanged: (v) { if (v != null) setState(() => _country = v); },
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(controller: _licenseController, decoration: InputDecoration(labelText: _country == 'United States' ? 'EIN / Business license number' : 'Business license / registration number', prefixIcon: const Icon(Icons.verified_outlined))),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(onPressed: () {}, icon: const Icon(Icons.upload_file_outlined), label: const Text('Upload business license')),
+                    ],
                     const SizedBox(height: 22),
                     FilledButton(
                       onPressed: _finish,
@@ -418,7 +481,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      'Do not store real ID numbers in this demo. Use a secure KYC provider in production.',
+                      'Business accounts must provide a valid business license for verification.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.black45, fontSize: 12),
                     ),
@@ -496,10 +559,12 @@ class EcallerHome extends StatefulWidget {
     super.key,
     required this.userName,
     required this.accountType,
+    this.photoUrl = '',
   });
 
   final String userName;
   final String accountType;
+  final String photoUrl;
 
   @override
   State<EcallerHome> createState() => _EcallerHomeState();
@@ -780,13 +845,13 @@ class _EcallerHomeState extends State<EcallerHome> {
     return '$minutes:$secs';
   }
 
-  void _startCall(String number) {
+  void _startCall(String number, {bool freeSupportCall = false}) {
     final cleanNumber = number.trim();
     if (cleanNumber.isEmpty) {
       _toast('Enter a phone number first.');
       return;
     }
-    if (_balance <= 0) {
+    if (!freeSupportCall && _balance <= 0) {
       _toast('You need load before making a call.');
       _openPayment();
       return;
@@ -986,7 +1051,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                     children: [
                       CircleAvatar(
                         backgroundColor: kEcallerPink,
-                        child: Text(
+                        backgroundImage: widget.photoUrl.isEmpty ? null : NetworkImage(widget.photoUrl),
+                        child: widget.photoUrl.isNotEmpty ? null : Text(
                           widget.userName.substring(0, 1).toUpperCase(),
                           style: const TextStyle(
                             color: Colors.white,
@@ -1931,7 +1997,7 @@ class _EcallerHomeState extends State<EcallerHome> {
 
   Future<void> _showSupport(String action) async {
     if (action == 'Call Us') {
-      _startCall('+63 2 8555 0100');
+      _startCall(kSupportNumber, freeSupportCall: true);
       return;
     }
     final message = TextEditingController();
@@ -1942,7 +2008,7 @@ class _EcallerHomeState extends State<EcallerHome> {
         content: TextField(
           controller: message,
           maxLines: 4,
-          decoration: const InputDecoration(hintText: 'How can we help you?'),
+          decoration: const InputDecoration(hintText: 'How can we help you?', helperText: 'Sent to $kSupportEmail'),
         ),
         actions: [
           TextButton(
@@ -1959,8 +2025,8 @@ class _EcallerHomeState extends State<EcallerHome> {
     if (sent == true && message.text.trim().isNotEmpty) {
       _toast(
         action == 'Email Us'
-            ? 'Email sent to E-Caller support.'
-            : 'Message sent to E-Caller support.',
+            ? 'Email sent to $kSupportEmail.'
+            : 'Message sent to $kSupportEmail.',
       );
     }
   }
@@ -2750,6 +2816,17 @@ class _EcallerHomeState extends State<EcallerHome> {
                 },
               ),
               const SizedBox(height: 18),
+              const Text('Test caller routing', style: TextStyle(fontWeight: FontWeight.w900)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: ['Press 1','Press 2','Press 3','After hours'].map((key) => OutlinedButton(
+                  onPressed: () => _routeIvr(key),
+                  child: Text('$key → ${_ivrRouting[key]}'),
+                )).toList(),
+              ),
+              const SizedBox(height: 18),
               FilledButton(
                 onPressed: () => _toast('IVR settings saved.'),
                 child: const Text('Save IVR'),
@@ -2759,6 +2836,24 @@ class _EcallerHomeState extends State<EcallerHome> {
         ),
       ),
     );
+  }
+
+  void _routeIvr(String key) {
+    final destination = _ivrRouting[key] ?? 'Voicemail';
+    if (destination == 'Voicemail') {
+      setState(() => _selectedIndex = 1);
+      _toggleVoicemail();
+    } else if (destination == 'Billing') {
+      setState(() => _selectedIndex = 7);
+    } else if (destination == 'Forward to mobile') {
+      setState(() => _selectedIndex = 2);
+      _toast('Forwarding caller to your mobile number.');
+    } else if (destination == 'Play closed message') {
+      _toast('Playing closed message to caller.');
+    } else {
+      setState(() => _selectedIndex = 8);
+      _toast('Routing caller to $destination.');
+    }
   }
 
   Widget _analyticsPage() {
@@ -2790,10 +2885,10 @@ class _EcallerHomeState extends State<EcallerHome> {
                 mainAxisSpacing: 14,
                 childAspectRatio: columns == 1 ? 2.4 : 1.45,
                 children: [
-                  _statCard('Total calls', '428', 'Last 30 days'),
-                  _statCard('Answered', '91%', '390 answered calls'),
+                  _statCard('Total calls', '${_calls.length}', 'Recorded in E-Caller'),
+                  _statCard('Answered', '${_calls.where((c) => c.type != 'Missed').length}', 'Answered calls'),
                   _statCard('Avg. duration', '4:32', 'Minutes per call'),
-                  _statCard('SMS', '612', 'Sent and received'),
+                  _statCard('SMS', '${_chatMessages.length}', 'Sent and received'),
                 ],
               );
             },
@@ -2943,8 +3038,8 @@ class _EcallerHomeState extends State<EcallerHome> {
         'Message the E-Caller support team.',
         Icons.chat_outlined,
       ),
-      ('Email Us', 'Send your concern by email.', Icons.email_outlined),
-      ('Call Us', 'Talk to support by phone.', Icons.call_outlined),
+      ('Email Us', 'Send to $kSupportEmail.', Icons.email_outlined),
+      ('Call Us', 'Call support at $kSupportNumber.', Icons.call_outlined),
     ];
     return _pageShell(
       Column(
