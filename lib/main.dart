@@ -678,7 +678,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   bool _speaker = false;
   bool _recordingCall = false;
   String _language = 'English';
-  String _callFrom = '+1 555-0100';
+  String _callFrom = '';
   final Map<String, String> _ivrRouting = {
     'Press 1': 'Sales Team',
     'Press 2': 'Support Team',
@@ -719,20 +719,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     ),
   ];
 
-  final List<Map<String, String>> _numbers = [
-    {
-      'number': '+1 555-0100',
-      'country': 'United States',
-      'status': 'Active',
-      'assigned': 'Main line',
-    },
-    {
-      'number': '+63 2 8555 0100',
-      'country': 'Philippines',
-      'status': 'Active',
-      'assigned': 'Support',
-    },
-  ];
+  final List<Map<String, String>> _numbers = [];
 
   final List<Map<String, String>> _contacts = [
     {'name': 'Maria Santos', 'number': '+63 917 555 0142', 'note': 'Customer'},
@@ -1676,7 +1663,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                       DropdownButtonFormField<String>(
                         value: _numbers.any((n) => n['number'] == _callFrom)
                             ? _callFrom
-                            : _numbers.first['number'],
+                            : (_numbers.isEmpty ? null : _numbers.first['number']),
+                        hint: const Text('No virtual number yet — add one in My Numbers'),
                         decoration: const InputDecoration(
                           labelText: 'Call from',
                         ),
@@ -2183,6 +2171,8 @@ class _EcallerHomeState extends State<EcallerHome> {
             ],
           ),
           const SizedBox(height: 16),
+          if (_numbers.isEmpty)
+            const Card(child: Padding(padding: EdgeInsets.all(24), child: Text('No virtual number yet. Click Add Number to choose a country and get your number.'))),
           Wrap(
             spacing: 14,
             runSpacing: 14,
