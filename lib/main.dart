@@ -658,6 +658,7 @@ class _EcallerHomeState extends State<EcallerHome> {
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
+  final List<int> _pageHistory = [];
   List<int> get _visibleNavIndexes => [
     for (var i = 0; i < _navItems.length; i++)
       if (widget.accountType == 'Business' || _navItems[i].title != 'Team & Agents') i,
@@ -804,10 +805,16 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   void _selectPage(int index) {
+    if (index != _selectedIndex) _pageHistory.add(_selectedIndex);
     setState(() => _selectedIndex = index);
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       _scaffoldKey.currentState?.closeDrawer();
     }
+  }
+
+  void _goBack() {
+    if (_pageHistory.isEmpty) return;
+    setState(() => _selectedIndex = _pageHistory.removeLast());
   }
 
   Future<void> _openPayment({Plan? plan}) async {
@@ -956,6 +963,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                     padding: const EdgeInsets.only(bottom: 3),
                     child: ListTile(
                       dense: true,
+                      visualDensity: const VisualDensity(vertical: -3),
+                      minTileHeight: 38,
                       selected: selected,
                       selectedTileColor: Colors.white24,
                       shape: RoundedRectangleBorder(
@@ -1320,6 +1329,11 @@ class _EcallerHomeState extends State<EcallerHome> {
                             onPressed: () => _selectPage(5),
                             child: const Text('Recordings'),
                           ),
+                          if (widget.accountType == 'Business')
+                            OutlinedButton(
+                              onPressed: () => _selectPage(8),
+                              child: const Text('Team & Agents'),
+                            ),
                           OutlinedButton(
                             onPressed: () => _selectPage(7),
                             child: const Text('Plans & Billing'),
@@ -3006,6 +3020,13 @@ class _EcallerHomeState extends State<EcallerHome> {
           key: _scaffoldKey,
           drawer: isWide ? null : Drawer(child: _sidebar(inDrawer: true)),
           appBar: AppBar(
+            leading: _pageHistory.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Back',
+                    onPressed: _goBack,
+                    icon: const Icon(Icons.arrow_back),
+                  ),
             backgroundColor: kEcallerBg,
             surfaceTintColor: Colors.transparent,
             title: Column(
