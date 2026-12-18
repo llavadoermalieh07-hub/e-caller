@@ -315,8 +315,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
     super.dispose();
   }
 
-  void _finish() {
-    if (_accountType == 'Business' &&
+  void _finish({bool skipVerification = false}) {
+    if (!skipVerification && _accountType == 'Business' &&
         (_companyNameController.text.trim().isEmpty ||
             _companyNumberController.text.trim().isEmpty ||
             _licenseController.text.trim().isEmpty ||
@@ -497,9 +497,14 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     ],
                     const SizedBox(height: 22),
                     FilledButton(
-                      onPressed: _finish,
+                      onPressed: () => _finish(),
                       child: const Text('Continue to Dashboard'),
                     ),
+                    if (_accountType == 'Business')
+                      TextButton(
+                        onPressed: () => _finish(skipVerification: true),
+                        child: const Text('Skip verification for now'),
+                      ),
                     const SizedBox(height: 12),
                     const Text(
                       'Business accounts must provide a valid business license for verification.',
