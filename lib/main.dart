@@ -659,6 +659,13 @@ class _EcallerHomeState extends State<EcallerHome> {
     for (var i = 0; i < _navItems.length; i++)
       if (widget.accountType == 'Business' || _navItems[i].title != 'Team & Agents') i,
   ];
+  List<String> get _assignmentOptions => widget.accountType == 'Business'
+      ? const ['Main line', 'Support', 'Sales', 'Unassigned']
+      : const ['Main line', 'Unassigned'];
+  String _effectiveAssignment(Map<String, String> number) =>
+      _assignmentOptions.contains(number['assigned'])
+          ? number['assigned']!
+          : 'Main line';
   double _balance = 0;
   String _planCountry = 'international';
   bool _autoRecord = true;
@@ -1934,7 +1941,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Future<void> _showNumberSettings(Map<String, String> number) async {
-    var assigned = number['assigned']!;
+    var assigned = _effectiveAssignment(number);
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -1943,12 +1950,12 @@ class _EcallerHomeState extends State<EcallerHome> {
           content: DropdownButtonFormField<String>(
             value: assigned,
             decoration: const InputDecoration(labelText: 'Assigned to'),
-            items: const [
-              DropdownMenuItem(value: 'Main line', child: Text('Main line')),
-              DropdownMenuItem(value: 'Support', child: Text('Support')),
-              DropdownMenuItem(value: 'Sales', child: Text('Sales')),
-              DropdownMenuItem(value: 'Unassigned', child: Text('Unassigned')),
-            ],
+            items: _assignmentOptions
+                .map(
+                  (option) =>
+                      DropdownMenuItem(value: option, child: Text(option)),
+                )
+                .toList(),
             onChanged: (value) {
               if (value != null) setDialogState(() => assigned = value);
             },
@@ -2106,18 +2113,14 @@ class _EcallerHomeState extends State<EcallerHome> {
               DropdownButtonFormField<String>(
                 value: assigned,
                 decoration: const InputDecoration(labelText: 'Assigned to'),
-                items: const [
-                  DropdownMenuItem(
-                    value: 'Main line',
-                    child: Text('Main line'),
-                  ),
-                  DropdownMenuItem(value: 'Support', child: Text('Support')),
-                  DropdownMenuItem(value: 'Sales', child: Text('Sales')),
-                  DropdownMenuItem(
-                    value: 'Unassigned',
-                    child: Text('Unassigned'),
-                  ),
-                ],
+                items: _assignmentOptions
+                    .map(
+                      (option) => DropdownMenuItem(
+                        value: option,
+                        child: Text(option),
+                      ),
+                    )
+                    .toList(),
                 onChanged: (value) {
                   if (value != null) {
                     setDialogState(() => assigned = value);
@@ -2204,7 +2207,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '${number['country']}\nAssigned to: ${number['assigned']}',
+                              '${number['country']}\nAssigned to: ${_effectiveAssignment(number)}',
                               style: const TextStyle(color: Colors.black54),
                             ),
                             const SizedBox(height: 16),
@@ -2828,7 +2831,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                         style: const TextStyle(fontWeight: FontWeight.w900),
                       ),
                       subtitle: Text(
-                        '${item.date} · Ref ${item.reference}\nReceived — for payout to E-Caller owner (Mhang)',
+                        '${item.date} · Ref ${item.reference}\nNot charged yet — payment gateway is not connected',
                       ),
                       trailing: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -3028,14 +3031,16 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Widget _analyticsPage() {
+    final incoming = _calls.where((c) => c.type == 'Incoming').length;
+    final outgoing = _calls.where((c) => c.type == 'Outgoing').length;
+    final missed = _calls.where((c) => c.type == 'Missed').length;
+    final maxCount = [incoming, outgoing, missed, _chatMessages.length].reduce((a, b) => a > b ? a : b);
+    double ratio(int value) => maxCount == 0 ? 0 : value / maxCount;
     final bars = <(String, double)>[
-      ('Mon', 0.45),
-      ('Tue', 0.68),
-      ('Wed', 0.55),
-      ('Thu', 0.82),
-      ('Fri', 0.74),
-      ('Sat', 0.38),
-      ('Sun', 0.30),
+      ('Incoming', ratio(incoming)),
+      ('Outgoing', ratio(outgoing)),
+      ('Missed', ratio(missed)),
+      ('SMS', ratio(_chatMessages.length)),
     ];
     return _pageShell(
       Column(
@@ -3058,7 +3063,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 children: [
                   _statCard('Total calls', '${_calls.length}', 'Recorded in E-Caller'),
                   _statCard('Answered', '${_calls.where((c) => c.type != 'Missed').length}', 'Answered calls'),
-                  _statCard('Avg. duration', '4:32', 'Minutes per call'),
+                  _statCard('Missed', '${_calls.where((c) => c.type == 'Missed').length}', 'Missed calls'),
                   _statCard('SMS', '${_chatMessages.length}', 'Sent and received'),
                 ],
               );
@@ -3072,7 +3077,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    '7-day call activity',
+                    'Call and SMS activity',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 20),
@@ -3397,8 +3402,16 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
               IconButton(
                 tooltip: 'Notifications',
-                onPressed: () => _toast('No new notifications.'),
-                icon: const Icon(Icons.notifications_outlined),
+                onPressed: () => _toast(
+                  _notifications
+                      ? 'No new notifications.'
+                      : 'Notifications are off. Turn them on in Settings.',
+                ),
+                icon: Icon(
+                  _notifications
+                      ? Icons.notifications_outlined
+                      : Icons.notifications_off_outlined,
+                ),
               ),
               const SizedBox(width: 8),
             ],
@@ -3724,7 +3737,7 @@ class _PaymentPageState extends State<PaymentPage> {
                       ),
                       const SizedBox(height: 10),
                       const Text(
-                        'Demo only. In production, use the gateway’s secure card fields and never store the full card number or CVV.',
+                        'Payment gateway is not connected yet, so no real charge will be made. Card details are never stored.',
                         style: TextStyle(color: Colors.black54, fontSize: 12),
                       ),
                     ],
@@ -3760,12 +3773,11 @@ class _PaymentPageState extends State<PaymentPage> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text(
-                          'Payment successful!\n'
+                          'Checkout complete — not charged yet.\n'
                           'Amount: \$${_success!.amount.toStringAsFixed(2)}\n'
                           'Method: ${_success!.method}\n'
                           'Reference: ${_success!.reference}\n'
-                          'Status: Received — for payout to E-Caller owner (Mhang).\n'
-                          'Demo only — no real money was charged.',
+                          'Status: Not charged yet — payment gateway is not connected.',
                           style: const TextStyle(
                             color: Color(0xFF0D5C3D),
                             height: 1.55,
