@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 const Color kEcallerPink = Color(0xFFEC4899);
 const Color kEcallerPurple = Color(0xFF8B5CF6);
@@ -10,9 +12,101 @@ const Color kEcallerBg = Color(0xFFF7F3FA);
 const Color kEcallerBorder = Color(0xFFeadff0);
 const String kSupportEmail = 'ermaliehva.2026@gmail.com';
 const String kSupportNumber = '+639659015578';
+const String kSupabaseUrl = 'https://zgylucxrtlibehptxrzi.supabase.co';
+const String kSupabasePublishableKey =
+    'sb_publishable_Hx1pZx-0zofzWwwQL50QQQ_T_Tgvchj';
 
-void main() {
+SupabaseClient get supabase => Supabase.instance.client;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(
+    url: kSupabaseUrl,
+    publishableKey: kSupabasePublishableKey,
+  );
   runApp(const EcallerApp());
+}
+
+/// Where a signed-in user should land: straight home when a saved profile
+/// exists, otherwise onboarding to create one.
+Future<Widget> destinationForUser(User user) async {
+  final profile = await supabase
+      .from('profiles')
+      .select()
+      .eq('id', user.id)
+      .maybeSingle();
+  final metadata = user.userMetadata ?? const <String, dynamic>{};
+  final metaName = (metadata['full_name'] ?? metadata['name'] ?? '')
+      .toString()
+      .trim();
+  final photoUrl = (metadata['avatar_url'] ?? metadata['picture'] ?? '')
+      .toString()
+      .trim();
+  final fallbackName = metaName.isNotEmpty
+      ? metaName
+      : (user.email ?? 'User').split('@').first;
+  final accountType = (profile?['account_type'] ?? '').toString().trim();
+  if (profile != null && accountType.isNotEmpty) {
+    final savedName = (profile['display_name'] ?? '').toString().trim();
+    return EcallerHome(
+      userName: savedName.isNotEmpty ? savedName : fallbackName,
+      accountType: accountType,
+      photoUrl: photoUrl,
+    );
+  }
+  return OnboardingPage(
+    initialName: fallbackName,
+    photoUrl: photoUrl,
+    email: user.email ?? '',
+  );
+}
+
+/// Checks for a saved session on app start (session persistence).
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  late final Future<Widget> _destination = _checkSession();
+
+  Future<Widget> _checkSession() async {
+    final user = supabase.auth.currentUser;
+    if (user == null) return const LoginPage();
+    try {
+      return await destinationForUser(user);
+    } catch (_) {
+      return const LoginPage();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Widget>(
+      future: _destination,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  EcallerLogo(size: 96),
+                  SizedBox(height: 20),
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('Loading E-Caller...'),
+                ],
+              ),
+            ),
+          );
+        }
+        return snapshot.data ?? const LoginPage();
+      },
+    );
+  }
 }
 
 class EcallerApp extends StatelessWidget {
@@ -59,7 +153,7 @@ class EcallerApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const LoginPage(),
+      home: const AuthGate(),
     );
   }
 }
@@ -107,6 +201,8 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
+  bool _isSignUp = false;
+  bool _loading = false;
 
   @override
   void dispose() {
@@ -115,55 +211,99 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _continue(String name, {String photoUrl = ''}) {
+  void _continueGuest() {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => OnboardingPage(initialName: name, photoUrl: photoUrl),
+        builder: (_) => const OnboardingPage(initialName: 'Guest'),
       ),
+    );
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _goToDestination(User user) async {
+    final destination = await destinationForUser(user);
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => destination),
     );
   }
 
   Future<void> _googleLogin() async {
-    final name = TextEditingController();
-    final email = TextEditingController();
-    final photo = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Choose a Google account'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Google profile name, email and photo will be used in E-Caller.'),
-            const SizedBox(height: 12),
-            TextField(controller: name, decoration: const InputDecoration(labelText: 'Google name')),
-            TextField(controller: email, decoration: const InputDecoration(labelText: 'Google email')),
-            TextField(controller: photo, decoration: const InputDecoration(labelText: 'Google profile photo URL')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      _continue(
-        name.text.trim().isEmpty ? email.text.split('@').first : name.text.trim(),
-        photoUrl: photo.text.trim(),
+    setState(() => _loading = true);
+    try {
+      await supabase.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: kIsWeb ? Uri.base.origin : null,
       );
+      // On web the browser redirects to Google and back; AuthGate picks up
+      // the session when the app reloads.
+    } on AuthException catch (error) {
+      if (mounted) {
+        _showMessage(
+          'Google sign-in is not ready yet (${error.message}). '
+          'Use email and password for now.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage(
+          'Google sign-in is not ready yet. Use email and password for now.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
-  void _emailLogin() {
+  Future<void> _submit() async {
     final email = _emailController.text.trim();
+    final password = _passwordController.text;
     if (!email.contains('@')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid email address.')),
-      );
+      _showMessage('Enter a valid email address.');
       return;
     }
-    _continue(email.split('@').first);
+    if (password.length < 6) {
+      _showMessage('Password must be at least 6 characters.');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      if (_isSignUp) {
+        final response = await supabase.auth.signUp(
+          email: email,
+          password: password,
+        );
+        if (response.session == null) {
+          if (mounted) {
+            _showMessage(
+              'Account created. Check your email to confirm, then log in.',
+            );
+            setState(() => _isSignUp = false);
+          }
+          return;
+        }
+        if (response.user != null) await _goToDestination(response.user!);
+      } else {
+        final response = await supabase.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+        if (response.user != null) await _goToDestination(response.user!);
+      }
+    } on AuthException catch (error) {
+      if (mounted) _showMessage(error.message);
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Could not connect. Check your internet and try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -207,7 +347,7 @@ class _LoginPageState extends State<LoginPage> {
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: _googleLogin,
+                          onPressed: _loading ? null : _googleLogin,
                           icon: const Icon(Icons.g_mobiledata, size: 28),
                           label: const Text('Continue with Google'),
                         ),
@@ -248,16 +388,35 @@ class _LoginPageState extends State<LoginPage> {
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton(
-                          onPressed: _emailLogin,
-                          child: const Text('Login'),
+                          onPressed: _loading ? null : _submit,
+                          child: _loading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Text(_isSignUp ? 'Create account' : 'Login'),
                         ),
                       ),
                       const SizedBox(height: 10),
+                      TextButton(
+                        onPressed: _loading
+                            ? null
+                            : () => setState(() => _isSignUp = !_isSignUp),
+                        child: Text(
+                          _isSignUp
+                              ? 'Already have an account? Login'
+                              : 'New to E-Caller? Create account',
+                        ),
+                      ),
                       SizedBox(
                         width: double.infinity,
                         child: TextButton(
-                          onPressed: () => _continue('Guest'),
-                          child: const Text('Continue as Guest'),
+                          onPressed: _loading ? null : _continueGuest,
+                          child: const Text('Continue as Guest (preview)'),
                         ),
                       ),
                       const Text(
@@ -277,10 +436,16 @@ class _LoginPageState extends State<LoginPage> {
 }
 
 class OnboardingPage extends StatefulWidget {
-  const OnboardingPage({super.key, required this.initialName, this.photoUrl = ''});
+  const OnboardingPage({
+    super.key,
+    required this.initialName,
+    this.photoUrl = '',
+    this.email = '',
+  });
 
   final String initialName;
   final String photoUrl;
+  final String email;
 
   @override
   State<OnboardingPage> createState() => _OnboardingPageState();
@@ -315,7 +480,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
     super.dispose();
   }
 
-  void _finish({bool skipVerification = false}) {
+  bool _saving = false;
+
+  Future<void> _finish({bool skipVerification = false}) async {
     if (!skipVerification && _accountType == 'Business' &&
         (_companyNameController.text.trim().isEmpty ||
             _companyNumberController.text.trim().isEmpty ||
@@ -333,6 +500,36 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final name = _accountType == 'Business'
         ? (_companyNameController.text.trim().isEmpty ? 'Business' : _companyNameController.text.trim())
         : (_nameController.text.trim().isEmpty ? 'Guest' : _nameController.text.trim());
+    final user = supabase.auth.currentUser;
+    if (user != null) {
+      setState(() => _saving = true);
+      try {
+        await supabase.from('profiles').upsert({
+          'id': user.id,
+          'email': widget.email.isNotEmpty ? widget.email : user.email,
+          'display_name': name,
+          'account_type': _accountType,
+          'company_name': _companyNameController.text.trim(),
+          'company_number': _companyNumberController.text.trim(),
+          'country': _country,
+        });
+      } catch (_) {
+        if (mounted) {
+          setState(() => _saving = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Could not save your profile. Make sure the database '
+                'tables are set up, then try again.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => EcallerHome(userName: name, accountType: _accountType, photoUrl: widget.photoUrl),
@@ -497,12 +694,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     ],
                     const SizedBox(height: 22),
                     FilledButton(
-                      onPressed: () => _finish(),
+                      onPressed: _saving ? null : () => _finish(),
                       child: const Text('Continue to Dashboard'),
                     ),
                     if (_accountType == 'Business')
                       TextButton(
-                        onPressed: () => _finish(skipVerification: true),
+                        onPressed: _saving ? null : () => _finish(skipVerification: true),
                         child: const Text('Skip verification for now'),
                       ),
                     const SizedBox(height: 12),
@@ -1068,7 +1265,13 @@ class _EcallerHomeState extends State<EcallerHome> {
                       ),
                       IconButton(
                         tooltip: 'Logout',
-                        onPressed: () {
+                        onPressed: () async {
+                          try {
+                            await supabase.auth.signOut();
+                          } catch (_) {
+                            // Guest preview has no session; still log out.
+                          }
+                          if (!context.mounted) return;
                           Navigator.of(context).pushReplacement(
                             MaterialPageRoute(
                               builder: (_) => const LoginPage(),
