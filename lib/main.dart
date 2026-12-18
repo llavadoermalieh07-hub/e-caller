@@ -643,6 +643,9 @@ class _EcallerHomeState extends State<EcallerHome> {
   final TextEditingController _transcriptSearchController =
       TextEditingController();
   final TextEditingController _replyController = TextEditingController();
+  final TextEditingController _callboxSearchController =
+      TextEditingController();
+  String _historyFilter = 'All';
   final List<String> _chatMessages = ['Please send the quotation today.'];
   bool _voicemailStarted = false;
   bool _voicemailPlaying = false;
@@ -824,6 +827,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     _contactSearchController.dispose();
     _transcriptSearchController.dispose();
     _replyController.dispose();
+    _callboxSearchController.dispose();
     _voicemailTimer?.cancel();
     _callTimer?.cancel();
     super.dispose();
@@ -1460,11 +1464,22 @@ class _EcallerHomeState extends State<EcallerHome> {
         'Listen',
       ),
     ];
+    final callboxQuery = _callboxSearchController.text.toLowerCase();
+    final visibleItems = items
+        .where(
+          (item) =>
+              '${item.$1} ${item.$2} ${item.$4}'
+                  .toLowerCase()
+                  .contains(callboxQuery),
+        )
+        .toList();
     return _pageShell(
       Column(
         children: [
-          const TextField(
-            decoration: InputDecoration(
+          TextField(
+            controller: _callboxSearchController,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
               hintText: 'Search calls, SMS and voicemail',
               prefixIcon: Icon(Icons.search),
             ),
@@ -1531,7 +1546,14 @@ class _EcallerHomeState extends State<EcallerHome> {
             ),
           ),
           const SizedBox(height: 16),
-          ...items.map(
+          if (visibleItems.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No calls, SMS or voicemail found.'),
+              ),
+            ),
+          ...visibleItems.map(
             (item) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
@@ -2048,6 +2070,95 @@ class _EcallerHomeState extends State<EcallerHome> {
     }
   }
 
+  Future<void> _showAddNumber() async {
+    var country = 'United States';
+    var assigned = 'Main line';
+    final prefixes = {
+      'United States': '+1 555-01',
+      'Canada': '+1 555-02',
+      'United Kingdom': '+44 20 7946 0',
+      'Philippines': '+63 2 8555 01',
+    };
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add Number'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: country,
+                decoration: const InputDecoration(labelText: 'Country'),
+                items: prefixes.keys
+                    .map(
+                      (name) =>
+                          DropdownMenuItem(value: name, child: Text(name)),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => country = value);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: assigned,
+                decoration: const InputDecoration(labelText: 'Assigned to'),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'Main line',
+                    child: Text('Main line'),
+                  ),
+                  DropdownMenuItem(value: 'Support', child: Text('Support')),
+                  DropdownMenuItem(value: 'Sales', child: Text('Sales')),
+                  DropdownMenuItem(
+                    value: 'Unassigned',
+                    child: Text('Unassigned'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => assigned = value);
+                  }
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Add Number'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      var suffix = _numbers.length;
+      var number =
+          '${prefixes[country]}${suffix.toString().padLeft(2, '0')}';
+      while (_numbers.any((item) => item['number'] == number)) {
+        suffix++;
+        number = '${prefixes[country]}${suffix.toString().padLeft(2, '0')}';
+      }
+      setState(() {
+        _numbers.add({
+          'number': number,
+          'country': country,
+          'status': 'Active',
+          'assigned': assigned,
+        });
+      });
+      _toast('$number added and active.');
+    }
+  }
+
   Widget _numbersPage() {
     return _pageShell(
       Column(
@@ -2062,18 +2173,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
               ),
               FilledButton.icon(
-                onPressed: () {
-                  setState(() {
-                    _numbers.add({
-                      'number':
-                          '+1 555-01${_numbers.length.toString().padLeft(2, '0')}',
-                      'country': 'United States',
-                      'status': 'Active',
-                      'assigned': 'Unassigned',
-                    });
-                  });
-                  _toast('Number added and active.');
-                },
+                onPressed: _showAddNumber,
                 icon: const Icon(Icons.add),
                 label: const Text('Add Number'),
               ),
@@ -2320,6 +2420,12 @@ class _EcallerHomeState extends State<EcallerHome> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (!_aiSummaries)
+                  const Text(
+                    'AI summaries are off. Turn them on in Settings.',
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                if (_aiSummaries)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(16),
@@ -2358,6 +2464,12 @@ class _EcallerHomeState extends State<EcallerHome> {
                   style: TextStyle(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 8),
+                if (!_autoTranscribe)
+                  const Text(
+                    'Auto-transcribe is off. Turn it on in Settings.',
+                    style: TextStyle(color: Colors.black54),
+                  ),
+                if (_autoTranscribe)
                 ...transcript.map(
                   (line) => Padding(
                     padding: const EdgeInsets.only(bottom: 10),
@@ -2393,6 +2505,15 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Widget _recordingsPage() {
+    final query = _transcriptSearchController.text.trim().toLowerCase();
+    bool matches(String haystack) =>
+        query.isEmpty || haystack.toLowerCase().contains(query);
+    final showJohn = matches(
+      'John Reyes Quotation follow-up updated quotation delivery schedule payment terms send it today',
+    );
+    final showAna = matches(
+      'Ana Cruz Delivery schedule confirmed call one hour before arrival tomorrow morning',
+    );
     return _pageShell(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2422,6 +2543,14 @@ class _EcallerHomeState extends State<EcallerHome> {
             ),
           ),
           const SizedBox(height: 16),
+          if (!showJohn && !showAna)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No recordings found.'),
+              ),
+            ),
+          if (showJohn)
           _recordingCard(
             title: 'John Reyes — Quotation follow-up',
             meta: 'Today, 8:15 AM · 6:24 · +1 555-0100',
@@ -2463,7 +2592,8 @@ class _EcallerHomeState extends State<EcallerHome> {
               ],
             ],
           ),
-          const SizedBox(height: 12),
+          if (showJohn && showAna) const SizedBox(height: 12),
+          if (showAna)
           _recordingCard(
             title: 'Ana Cruz — Delivery schedule',
             meta: 'Yesterday, 4:03 PM · 3:41 · +63 2 8555 0100',
@@ -2494,6 +2624,9 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Widget _historyPage() {
+    final visible = _historyFilter == 'All'
+        ? _calls
+        : _calls.where((call) => call.type == _historyFilter).toList();
     return _pageShell(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2503,7 +2636,28 @@ class _EcallerHomeState extends State<EcallerHome> {
             style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 16),
-          ..._calls.map(
+          Wrap(
+            spacing: 8,
+            children: ['All', 'Incoming', 'Outgoing', 'Missed']
+                .map(
+                  (filter) => ChoiceChip(
+                    label: Text(filter),
+                    selected: _historyFilter == filter,
+                    onSelected: (_) =>
+                        setState(() => _historyFilter = filter),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 16),
+          if (visible.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No calls yet.'),
+              ),
+            ),
+          ...visible.map(
             (call) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: _callTile(call),
@@ -2993,40 +3147,45 @@ class _EcallerHomeState extends State<EcallerHome> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Settings',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+                Text(
+                  _language == 'Tagalog' ? 'Mga Setting' : 'Settings',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 setting(
-                  'Notifications',
+                  _language == 'Tagalog' ? 'Mga Abiso' : 'Notifications',
                   _notifications,
                   (value) => setState(() => _notifications = value),
                 ),
                 setting(
-                  'Sound / Ringtone',
+                  _language == 'Tagalog' ? 'Tunog / Ringtone' : 'Sound / Ringtone',
                   _sound,
                   (value) => setState(() => _sound = value),
                 ),
                 setting(
-                  'Auto-record calls',
+                  _language == 'Tagalog' ? 'Auto-record ng tawag' : 'Auto-record calls',
                   _autoRecord,
                   (value) => setState(() => _autoRecord = value),
                 ),
                 setting(
-                  'Auto-transcribe recordings',
+                  _language == 'Tagalog' ? 'Auto-transcribe ng recordings' : 'Auto-transcribe recordings',
                   _autoTranscribe,
                   (value) => setState(() => _autoTranscribe = value),
                 ),
                 setting(
-                  'AI call summaries',
+                  _language == 'Tagalog' ? 'AI summary ng tawag' : 'AI call summaries',
                   _aiSummaries,
                   (value) => setState(() => _aiSummaries = value),
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
                   value: _language,
-                  decoration: const InputDecoration(labelText: 'Language'),
+                  decoration: InputDecoration(
+                    labelText: _language == 'Tagalog' ? 'Wika' : 'Language',
+                  ),
                   items: const [
                     DropdownMenuItem(value: 'English', child: Text('English')),
                     DropdownMenuItem(value: 'Tagalog', child: Text('Tagalog')),
@@ -3037,8 +3196,16 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
                 const SizedBox(height: 18),
                 FilledButton(
-                  onPressed: () => _toast('Settings saved.'),
-                  child: const Text('Save Settings'),
+                  onPressed: () => _toast(
+                    _language == 'Tagalog'
+                        ? 'Na-save na ang mga setting.'
+                        : 'Settings saved.',
+                  ),
+                  child: Text(
+                    _language == 'Tagalog'
+                        ? 'I-save ang Mga Setting'
+                        : 'Save Settings',
+                  ),
                 ),
               ],
             ),
