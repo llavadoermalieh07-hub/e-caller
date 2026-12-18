@@ -642,16 +642,14 @@ class _EcallerHomeState extends State<EcallerHome> {
       TextEditingController();
   final TextEditingController _transcriptSearchController =
       TextEditingController();
-  final TextEditingController _replyController = TextEditingController();
   final TextEditingController _callboxSearchController =
       TextEditingController();
   String _historyFilter = 'All';
-  final List<String> _chatMessages = ['Please send the quotation today.'];
+  final List<String> _chatMessages = [];
   bool _voicemailStarted = false;
   bool _voicemailPlaying = false;
   int _voicemailSeconds = 0;
   Timer? _voicemailTimer;
-  String _playingRecording = '';
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
@@ -692,44 +690,11 @@ class _EcallerHomeState extends State<EcallerHome> {
   Timer? _callTimer;
 
   final List<BillingItem> _billing = [];
-  final List<CallItem> _calls = [
-    const CallItem(
-      name: 'Maria Santos',
-      number: '+63 917 555 0142',
-      type: 'Missed',
-      time: 'Today, 9:42 AM',
-      duration: '—',
-      recorded: false,
-    ),
-    const CallItem(
-      name: 'John Reyes',
-      number: '+1 555 010 7788',
-      type: 'Incoming',
-      time: 'Today, 8:15 AM',
-      duration: '6:24',
-      recorded: true,
-    ),
-    const CallItem(
-      name: 'Ana Cruz',
-      number: '+63 928 555 0190',
-      type: 'Outgoing',
-      time: 'Yesterday, 4:03 PM',
-      duration: '3:41',
-      recorded: true,
-    ),
-  ];
+  final List<CallItem> _calls = [];
 
   final List<Map<String, String>> _numbers = [];
 
-  final List<Map<String, String>> _contacts = [
-    {'name': 'Maria Santos', 'number': '+63 917 555 0142', 'note': 'Customer'},
-    {
-      'name': 'John Reyes',
-      'number': '+1 555 010 7788',
-      'note': 'Business partner',
-    },
-    {'name': 'Ana Cruz', 'number': '+63 928 555 0190', 'note': 'Supplier'},
-  ];
+  final List<Map<String, String>> _contacts = [];
 
   static const Map<String, List<Plan>> _plans = {
     'international': [
@@ -820,7 +785,6 @@ class _EcallerHomeState extends State<EcallerHome> {
     _dialController.dispose();
     _contactSearchController.dispose();
     _transcriptSearchController.dispose();
-    _replyController.dispose();
     _callboxSearchController.dispose();
     _voicemailTimer?.cancel();
     _callTimer?.cancel();
@@ -1322,7 +1286,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                               controller: _quickDialController,
                               keyboardType: TextInputType.phone,
                               decoration: const InputDecoration(
-                                hintText: '+1 555 010 1234',
+                                hintText: 'Enter phone number',
                               ),
                             ),
                           ),
@@ -1424,6 +1388,13 @@ class _EcallerHomeState extends State<EcallerHome> {
               ),
             ],
           ),
+          if (_calls.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No calls yet.'),
+              ),
+            ),
           ..._calls
               .take(3)
               .map(
@@ -1438,37 +1409,20 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Widget _callboxPage() {
-    final items = [
-      (
-        'Maria Santos',
-        'Missed call · +63 917 555 0142',
-        Icons.call_missed,
-        'Call back',
-      ),
-      (
-        'John Reyes',
-        'SMS: “Please send the quotation today.”',
-        Icons.sms_outlined,
-        'Reply',
-      ),
-      (
-        'Voicemail',
-        'New voicemail on +1 555-0100',
-        Icons.voicemail_outlined,
-        'Listen',
-      ),
-    ];
     final callboxQuery = _callboxSearchController.text.toLowerCase();
-    final visibleItems = items
+    final visibleCalls = _calls
         .where(
-          (item) =>
-              '${item.$1} ${item.$2} ${item.$4}'
-                  .toLowerCase()
-                  .contains(callboxQuery),
+          (call) => '${call.name} ${call.number} ${call.type}'
+              .toLowerCase()
+              .contains(callboxQuery),
         )
+        .toList();
+    final visibleMessages = _chatMessages
+        .where((message) => message.toLowerCase().contains(callboxQuery))
         .toList();
     return _pageShell(
       Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
             controller: _callboxSearchController,
@@ -1479,130 +1433,54 @@ class _EcallerHomeState extends State<EcallerHome> {
             ),
           ),
           const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'John Reyes · SMS',
-                    style: TextStyle(fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 12),
-                  ..._chatMessages.map(
-                    (message) => Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Align(
-                        alignment: message == _chatMessages.first
-                            ? Alignment.centerLeft
-                            : Alignment.centerRight,
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: message == _chatMessages.first
-                                ? const Color(0xFFF3E8FF)
-                                : kEcallerPink,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Text(
-                            message,
-                            style: TextStyle(
-                              color: message == _chatMessages.first
-                                  ? Colors.black87
-                                  : Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _replyController,
-                          decoration: const InputDecoration(
-                            hintText: 'Write a reply...',
-                          ),
-                          onSubmitted: (_) => _sendReply(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _sendReply,
-                        child: const Text('Send'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (visibleItems.isEmpty)
+          if (visibleCalls.isEmpty && visibleMessages.isEmpty && !_voicemailStarted)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
-                child: Text('No calls, SMS or voicemail found.'),
+                child: Text('No calls, SMS or voicemail yet.'),
               ),
             ),
-          ...visibleItems.map(
-            (item) => Padding(
+          ...visibleMessages.map(
+            (message) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
                 child: ListTile(
-                  leading: CircleAvatar(child: Icon(item.$3)),
-                  title: Text(
-                    item.$1,
-                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  leading: const CircleAvatar(child: Icon(Icons.sms_outlined)),
+                  title: const Text(
+                    'SMS',
+                    style: TextStyle(fontWeight: FontWeight.w900),
                   ),
-                  subtitle: Text(item.$2),
-                  trailing: TextButton(
-                    onPressed: () {
-                      if (item.$4 == 'Call back') {
-                        _startCall('+63 917 555 0142');
-                      } else if (item.$4 == 'Listen') {
-                        _toggleVoicemail();
-                      } else if (item.$4 == 'Reply') {
-                        _showCallboxReply();
-                      }
-                    },
-                    child: Text(item.$4),
-                  ),
+                  subtitle: Text(message),
                 ),
               ),
+            ),
+          ),
+          ...visibleCalls.map(
+            (call) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _callTile(call),
             ),
           ),
           if (_voicemailStarted)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        IconButton.filled(
-                          onPressed: _toggleVoicemail,
-                          icon: Icon(
-                            _voicemailPlaying ? Icons.pause : Icons.play_arrow,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: LinearProgressIndicator(
-                            value: _voicemailSeconds / 24,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text('${_formatTime(_voicemailSeconds)} / 0:24'),
-                      ],
+                    IconButton.filled(
+                      onPressed: _toggleVoicemail,
+                      icon: Icon(
+                        _voicemailPlaying ? Icons.pause : Icons.play_arrow,
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Transcript: “Hello, this is Maria. Please call me back about my appointment tomorrow. Thank you.”',
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: _voicemailSeconds / 24,
+                      ),
                     ),
+                    const SizedBox(width: 12),
+                    Text('${_formatTime(_voicemailSeconds)} / 0:24'),
                   ],
                 ),
               ),
@@ -1634,15 +1512,6 @@ class _EcallerHomeState extends State<EcallerHome> {
           _voicemailTimer?.cancel();
         }
       });
-    });
-  }
-
-  void _sendReply() {
-    final text = _replyController.text.trim();
-    if (text.isEmpty) return;
-    setState(() {
-      _chatMessages.add(text);
-      _replyController.clear();
     });
   }
 
@@ -1867,35 +1736,6 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
-  Future<void> _showCallboxReply() async {
-    final message = TextEditingController();
-    final sent = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Reply to John Reyes'),
-        content: TextField(
-          controller: message,
-          maxLines: 4,
-          decoration: const InputDecoration(hintText: 'Write your reply...'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Send'),
-          ),
-        ],
-      ),
-    );
-    if (sent == true && message.text.trim().isNotEmpty) {
-      setState(() => _chatMessages.add(message.text.trim()));
-      _toast('Reply sent.');
-    }
-  }
-
   Future<void> _showTransfer() async {
     final number = TextEditingController();
     final sent = await showDialog<bool>(
@@ -2068,12 +1908,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   Future<void> _showAddNumber() async {
     var country = 'United States';
     var assigned = 'Main line';
-    final prefixes = {
-      'United States': '+1 555-01',
-      'Canada': '+1 555-02',
-      'United Kingdom': '+44 20 7946 0',
-      'Philippines': '+63 2 8555 01',
-    };
+    const countries = ['United States', 'Canada', 'United Kingdom', 'Philippines'];
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -2085,7 +1920,7 @@ class _EcallerHomeState extends State<EcallerHome> {
               DropdownButtonFormField<String>(
                 value: country,
                 decoration: const InputDecoration(labelText: 'Country'),
-                items: prefixes.keys
+                items: countries
                     .map(
                       (name) =>
                           DropdownMenuItem(value: name, child: Text(name)),
@@ -2131,22 +1966,15 @@ class _EcallerHomeState extends State<EcallerHome> {
       ),
     );
     if (saved == true) {
-      var suffix = _numbers.length;
-      var number =
-          '${prefixes[country]}${suffix.toString().padLeft(2, '0')}';
-      while (_numbers.any((item) => item['number'] == number)) {
-        suffix++;
-        number = '${prefixes[country]}${suffix.toString().padLeft(2, '0')}';
-      }
       setState(() {
         _numbers.add({
-          'number': number,
+          'number': 'Number request pending',
           'country': country,
-          'status': 'Active',
+          'status': 'Pending',
           'assigned': assigned,
         });
       });
-      _toast('$number added and active.');
+      _toast('Number request submitted for $country.');
     }
   }
 
@@ -2341,7 +2169,7 @@ class _EcallerHomeState extends State<EcallerHome> {
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
-                child: Text('No contacts found.'),
+                child: Text('No contacts yet. Tap Add Contact to add one.'),
               ),
             ),
           ...visible.map(
@@ -2381,132 +2209,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
-  Widget _recordingCard({
-    required String title,
-    required String meta,
-    required String summary,
-    required List<String> keyPoints,
-    required List<String> actionItems,
-    required List<List<String>> transcript,
-  }) {
-    return Card(
-      child: ExpansionTile(
-        initiallyExpanded: true,
-        leading: CircleAvatar(
-          backgroundColor: kEcallerPurple,
-          child: IconButton(
-            onPressed: () => setState(
-              () => _playingRecording = _playingRecording == title ? '' : title,
-            ),
-            icon: Icon(
-              _playingRecording == title ? Icons.pause : Icons.play_arrow,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w900)),
-        subtitle: Text(meta),
-        childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!_aiSummaries)
-                  const Text(
-                    'AI summaries are off. Turn them on in Settings.',
-                    style: TextStyle(color: Colors.black54),
-                  ),
-                if (_aiSummaries)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFAF5FF),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: kEcallerBorder),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'AI Summary',
-                        style: TextStyle(fontWeight: FontWeight.w900),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(summary),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Key points',
-                        style: TextStyle(fontWeight: FontWeight.w900),
-                      ),
-                      ...keyPoints.map((point) => Text('• $point')),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Action items',
-                        style: TextStyle(fontWeight: FontWeight.w900),
-                      ),
-                      ...actionItems.map((item) => Text('• $item')),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Transcript — both speakers',
-                  style: TextStyle(fontWeight: FontWeight.w900),
-                ),
-                const SizedBox(height: 8),
-                if (!_autoTranscribe)
-                  const Text(
-                    'Auto-transcribe is off. Turn it on in Settings.',
-                    style: TextStyle(color: Colors.black54),
-                  ),
-                if (_autoTranscribe)
-                ...transcript.map(
-                  (line) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Wrap(
-                      spacing: 12,
-                      runSpacing: 2,
-                      children: [
-                        SizedBox(
-                          width: 110,
-                          child: Text(
-                            line[0],
-                            style: const TextStyle(fontWeight: FontWeight.w900),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 52,
-                          child: Text(
-                            line[1],
-                            style: const TextStyle(color: Colors.black54),
-                          ),
-                        ),
-                        SizedBox(width: 560, child: Text(line[2])),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _recordingsPage() {
-    final query = _transcriptSearchController.text.trim().toLowerCase();
-    bool matches(String haystack) =>
-        query.isEmpty || haystack.toLowerCase().contains(query);
-    final showJohn = matches(
-      'John Reyes Quotation follow-up updated quotation delivery schedule payment terms send it today',
-    );
-    final showAna = matches(
-      'Ana Cruz Delivery schedule confirmed call one hour before arrival tomorrow morning',
-    );
     return _pageShell(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2536,80 +2239,15 @@ class _EcallerHomeState extends State<EcallerHome> {
             ),
           ),
           const SizedBox(height: 16),
-          if (!showJohn && !showAna)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text('No recordings found.'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                _autoTranscribe && _aiSummaries
+                    ? 'No recordings yet.'
+                    : 'No recordings yet. ${_autoTranscribe ? '' : 'Auto-transcribe is off. '}${_aiSummaries ? '' : 'AI summaries are off.'}',
               ),
             ),
-          if (showJohn)
-          _recordingCard(
-            title: 'John Reyes — Quotation follow-up',
-            meta: 'Today, 8:15 AM · 6:24 · +1 555-0100',
-            summary: 'John asked for the updated quotation and wants it sent today. He also asked about delivery time and payment terms.',
-            keyPoints: const [
-              'Updated quotation requested',
-              'Delivery schedule to confirm',
-              'Payment terms to include',
-            ],
-            actionItems: const [
-              'Send quotation today',
-              'Confirm delivery date',
-            ],
-            transcript: const [
-              [
-                'Agent',
-                '00:04',
-                'Hello John, this is E-Caller support. How can I help you?',
-              ],
-              [
-                'John Reyes',
-                '00:11',
-                'Hi, I am following up on the quotation you promised yesterday.',
-              ],
-              [
-                'Agent',
-                '00:20',
-                'Yes, we are finalizing it now and we can send it today.',
-              ],
-              [
-                'John Reyes',
-                '00:31',
-                'Please include the delivery schedule and payment terms.',
-              ],
-              [
-                'Agent',
-                '00:42',
-                'Of course. I will send the complete quotation this afternoon.',
-              ],
-            ],
-          ),
-          if (showJohn && showAna) const SizedBox(height: 12),
-          if (showAna)
-          _recordingCard(
-            title: 'Ana Cruz — Delivery schedule',
-            meta: 'Yesterday, 4:03 PM · 3:41 · +63 2 8555 0100',
-            summary: 'Ana confirmed the delivery schedule and requested a call one hour before arrival.',
-            keyPoints: const ['Delivery confirmed', 'Call before arrival'],
-            actionItems: const ['Notify Ana one hour before delivery'],
-            transcript: const [
-              [
-                'Agent',
-                '00:03',
-                'Hello Ana, I am calling to confirm tomorrow’s delivery.',
-              ],
-              [
-                'Ana Cruz',
-                '00:12',
-                'Yes, tomorrow morning is okay. Please call me one hour before arrival.',
-              ],
-              [
-                'Agent',
-                '00:24',
-                'Noted. We will call you before the delivery team leaves.',
-              ],
-            ],
           ),
         ],
       ),
@@ -2848,8 +2486,6 @@ class _EcallerHomeState extends State<EcallerHome> {
   Widget _teamPage() {
     final members = [
       (widget.userName, 'Owner', 'Online'),
-      ('Agent One', 'Sales', 'Online'),
-      ('Agent Two', 'Support', 'Away'),
       ..._invitedAgents.map(
         (agent) => (agent['name']!, agent['role']!, agent['status']!),
       ),
