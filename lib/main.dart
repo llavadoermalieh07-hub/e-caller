@@ -1279,10 +1279,10 @@ class _EcallerHomeState extends State<EcallerHome> {
                 mainAxisSpacing: 14,
                 childAspectRatio: columns == 1 ? 2.4 : 1.45,
                 children: [
-                  _statCard('Calls today', '18', '12 answered · 3 missed'),
-                  _statCard('Minutes used', '74', 'Across all numbers'),
-                  _statCard('SMS', '26', '4 unread messages'),
-                  _statCard('Team online', '3 / 5', 'Agents ready for calls'),
+                  _statCard('Calls', '${_calls.length}', '${_calls.where((c) => c.type != 'Missed').length} answered · ${_calls.where((c) => c.type == 'Missed').length} missed'),
+                  _statCard('Virtual numbers', '${_numbers.length}', 'Active numbers'),
+                  _statCard('SMS', '${_chatMessages.length}', 'Messages in Callbox'),
+                  widget.accountType == 'Business' ? _statCard('Team', '${_invitedAgents.length + 1}', 'Owner and invited agents') : _statCard('Account', 'Personal', 'Single user'),
                 ],
               );
             },
@@ -1379,27 +1379,18 @@ class _EcallerHomeState extends State<EcallerHome> {
                       const SizedBox(height: 12),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Missed call from Maria Santos'),
-                        trailing: TextButton(
-                          onPressed: () => _startCall('+63 917 555 0142'),
-                          child: const Text('Call back'),
-                        ),
+                        title: Text(_balance > 0 ? 'Balance is ready for calls' : 'Add load to start calling'),
+                        trailing: TextButton(onPressed: () => _openPayment(), child: const Text('Add Load')),
                       ),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Unread SMS from John Reyes'),
-                        trailing: TextButton(
-                          onPressed: () => _selectPage(1),
-                          child: const Text('Open'),
-                        ),
+                        title: Text(_numbers.isEmpty ? 'No virtual number yet' : '${_numbers.length} virtual number(s) active'),
+                        trailing: TextButton(onPressed: () => _selectPage(3), child: const Text('Open')),
                       ),
                       ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('New voicemail on your US number'),
-                        trailing: TextButton(
-                          onPressed: () => _selectPage(1),
-                          child: const Text('Listen'),
-                        ),
+                        title: Text(_autoRecord ? 'Auto-record is on' : 'Auto-record is off'),
+                        trailing: TextButton(onPressed: () => _selectPage(5), child: const Text('Recordings')),
                       ),
                     ],
                   ),
