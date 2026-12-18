@@ -822,6 +822,7 @@ class _EcallerHomeState extends State<EcallerHome> {
       MaterialPageRoute(builder: (_) => PaymentPage(plan: plan)),
     );
     if (result == null || !mounted) return;
+    if (_selectedIndex != 2) _pageHistory.add(_selectedIndex);
     setState(() {
       _selectedIndex = 2;
       if (result.isLoad) _balance += result.amount;
@@ -855,6 +856,7 @@ class _EcallerHomeState extends State<EcallerHome> {
       _openPayment();
       return;
     }
+    if (_selectedIndex != 2) _pageHistory.add(_selectedIndex);
     setState(() {
       _selectedIndex = 2;
       _dialController.text = cleanNumber;
@@ -981,25 +983,6 @@ class _EcallerHomeState extends State<EcallerHome> {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      trailing: item.title == 'Callbox'
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: kEcallerPink,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: const Text(
-                                '3',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            )
-                          : null,
                       onTap: () => _selectPage(index),
                     ),
                   );
@@ -2660,17 +2643,17 @@ class _EcallerHomeState extends State<EcallerHome> {
   void _routeIvr(String key) {
     final destination = _ivrRouting[key] ?? 'Voicemail';
     if (destination == 'Voicemail') {
-      setState(() => _selectedIndex = 1);
+      _selectPage(1);
       _toggleVoicemail();
     } else if (destination == 'Billing') {
-      setState(() => _selectedIndex = 7);
+      _selectPage(7);
     } else if (destination == 'Forward to mobile') {
-      setState(() => _selectedIndex = 2);
+      _selectPage(2);
       _toast('Forwarding caller to your mobile number.');
     } else if (destination == 'Play closed message') {
       _toast('Playing closed message to caller.');
     } else {
-      setState(() => _selectedIndex = widget.accountType == 'Business' ? 8 : 12);
+      _selectPage(widget.accountType == 'Business' ? 8 : 12);
       _toast('Routing caller to $destination.');
     }
   }
