@@ -341,7 +341,7 @@ class _LoginPageState extends State<LoginPage> {
                       const Text(
                         'Your cloud phone system for calls, SMS, recordings and AI summaries.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.black54),
+                        style: const TextStyle(color: Colors.black54),
                       ),
                       const SizedBox(height: 24),
                       SizedBox(
@@ -441,11 +441,13 @@ class OnboardingPage extends StatefulWidget {
     required this.initialName,
     this.photoUrl = '',
     this.email = '',
+    this.switchToBusiness = false,
   });
 
   final String initialName;
   final String photoUrl;
   final String email;
+  final bool switchToBusiness;
 
   @override
   State<OnboardingPage> createState() => _OnboardingPageState();
@@ -460,7 +462,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   final TextEditingController _licenseController = TextEditingController();
   String _country = 'Philippines';
   bool _licenseUploaded = false;
-  String _accountType = 'Personal';
+  late String _accountType = widget.switchToBusiness ? 'Business' : 'Personal';
   String _idType = 'National ID';
 
   @override
@@ -530,10 +532,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
       if (mounted) setState(() => _saving = false);
     }
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
+    Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
         builder: (_) => EcallerHome(userName: name, accountType: _accountType, photoUrl: widget.photoUrl),
       ),
+      (_) => false,
     );
   }
 
@@ -584,33 +587,36 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   children: [
                     const Center(child: EcallerLogo(size: 78)),
                     const SizedBox(height: 16),
-                    const Text(
-                      'Set up your E-Caller account',
+                    Text(
+                      widget.switchToBusiness ? 'Switch to Business' : 'Set up your E-Caller account',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 28,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 8),
-                    const Text(
-                      'Choose how you will use E-Caller.',
+                    Text(
+                      widget.switchToBusiness
+                        ? 'Complete Business Verification to unlock Team & Agents. You can switch back to Personal anytime in Settings.'
+                        : 'Choose how you will use E-Caller. Picked the wrong one? You can switch anytime later in Settings.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.black54),
                     ),
                     const SizedBox(height: 22),
+                    if (!widget.switchToBusiness)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _choiceCard(
                           'Personal',
-                          'For your own virtual number, calls and SMS.',
+                          'Just for you: one user, your own virtual number, calls and SMS. No team.',
                           Icons.person_outline,
                         ),
                         const SizedBox(width: 14),
                         _choiceCard(
                           'Business',
-                          'For teams, agents, IVR routing and shared numbers.',
+                          'For a company: team & agents, shared numbers and IVR routing. Business verification required.',
                           Icons.business_outlined,
                         ),
                       ],
@@ -695,12 +701,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     const SizedBox(height: 22),
                     FilledButton(
                       onPressed: _saving ? null : () => _finish(),
-                      child: const Text('Continue to Dashboard'),
+                      child: Text(widget.switchToBusiness ? 'Switch to Business' : 'Continue to Dashboard'),
                     ),
                     if (_accountType == 'Business')
                       TextButton(
                         onPressed: _saving ? null : () => _finish(skipVerification: true),
                         child: const Text('Skip verification for now'),
+                      ),
+                    if (widget.switchToBusiness)
+                      TextButton(
+                        onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                        child: const Text('Cancel'),
                       ),
                     const SizedBox(height: 12),
                     const Text(
@@ -2964,6 +2975,65 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
+  Future<void> _switchAccountType() async {
+    if (widget.accountType != 'Business') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OnboardingPage(
+            initialName: widget.userName,
+            photoUrl: widget.photoUrl,
+            switchToBusiness: true,
+          ),
+        ),
+      );
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Switch to Personal?'),
+        content: const Text(
+          'Team & Agents will be hidden and this becomes a single-user '
+          'account. You can switch back to Business anytime in Settings.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Switch to Personal'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final user = supabase.auth.currentUser;
+    if (user != null) {
+      try {
+        await supabase
+            .from('profiles')
+            .update({'account_type': 'Personal'}).eq('id', user.id);
+      } catch (_) {
+        if (mounted) {
+          _toast('Could not switch account type. Please try again.');
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => EcallerHome(
+          userName: widget.userName,
+          accountType: 'Personal',
+          photoUrl: widget.photoUrl,
+        ),
+      ),
+    );
+  }
+
   Widget _settingsPage() {
     Widget setting(String title, bool value, ValueChanged<bool> onChanged) {
       return SwitchListTile(
@@ -2988,6 +3058,34 @@ class _EcallerHomeState extends State<EcallerHome> {
                   style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    widget.accountType == 'Business'
+                        ? Icons.business_outlined
+                        : Icons.person_outline,
+                    color: kEcallerPurple,
+                  ),
+                  title: Text(
+                    'Account type: ${widget.accountType}',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: Text(
+                    widget.accountType == 'Business'
+                        ? 'Company account with Team & Agents.'
+                        : 'Single user, no team. Switch if you need Team & Agents.',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _switchAccountType,
+                  icon: const Icon(Icons.swap_horiz_outlined),
+                  label: Text(
+                    widget.accountType == 'Business'
+                        ? 'Switch to Personal'
+                        : 'Switch to Business',
                   ),
                 ),
                 const SizedBox(height: 10),
