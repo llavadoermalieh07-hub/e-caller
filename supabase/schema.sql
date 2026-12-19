@@ -114,3 +114,39 @@ create policy "billing owner all" on public.billing
 drop policy if exists "team_members owner all" on public.team_members;
 create policy "team_members owner all" on public.team_members
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Phase 3 additions (safe to run again).
+-- Call/message status so "not sent / cancelled / missed" is honest.
+alter table public.calls add column if not exists status text;
+alter table public.messages add column if not exists status text;
+
+-- IVR routing choices, one row per user.
+create table if not exists public.ivr_settings (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  press_1 text not null default 'Sales Team',
+  press_2 text not null default 'Support Team',
+  press_3 text not null default 'Billing',
+  after_hours text not null default 'Voicemail',
+  updated_at timestamptz not null default now()
+);
+
+-- Non-secret Telnyx settings only. NEVER store the Telnyx API key or SIP
+-- password here: secrets belong in a Supabase Edge Function / vault.
+create table if not exists public.telnyx_settings (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  caller_number text,
+  sip_username text,
+  enabled boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.ivr_settings enable row level security;
+alter table public.telnyx_settings enable row level security;
+
+drop policy if exists "ivr_settings owner all" on public.ivr_settings;
+create policy "ivr_settings owner all" on public.ivr_settings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "telnyx_settings owner all" on public.telnyx_settings;
+create policy "telnyx_settings owner all" on public.telnyx_settings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

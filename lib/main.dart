@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:telnyx_webrtc/telnyx_webrtc.dart';
+import 'package:telnyx_webrtc/utils/logging/log_level.dart';
 
 const Color kEcallerPink = Color(0xFFEC4899);
 const Color kEcallerPurple = Color(0xFF8B5CF6);
@@ -730,6 +732,330 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// Phase 3: real calling (Telnyx WebRTC) and SMS readiness.
+///
+/// Secrets rule: the Telnyx API key NEVER goes in this app or in git.
+/// - Voice: the app logs in to Telnyx with a SIP credential or a short-lived
+///   JWT token. For local testing these can be passed at build/run time with
+///   --dart-define (see PHASE3.md). In production a Supabase Edge Function
+///   will mint the JWT server-side so no long-lived secret ships in the app.
+/// - SMS: sending goes through a Supabase Edge Function named `send-sms`
+///   that holds the Telnyx API key server-side. Until that function is
+///   deployed and TELNYX_SMS_BACKEND_READY=true is defined, SMS is saved to
+///   the database as "not_sent" and the user is told plainly.
+/// ---------------------------------------------------------------------------
+const String kTelnyxSipUser = String.fromEnvironment('TELNYX_SIP_USER');
+const String kTelnyxSipPassword =
+    String.fromEnvironment('TELNYX_SIP_PASSWORD');
+const String kTelnyxToken = String.fromEnvironment('TELNYX_TOKEN');
+const String kTelnyxCallerNumber =
+    String.fromEnvironment('TELNYX_CALLER_NUMBER');
+const bool kTelnyxSmsBackendReady =
+    bool.fromEnvironment('TELNYX_SMS_BACKEND_READY');
+
+const String kTelnyxNotConfiguredMessage =
+    'Calling is not set up yet. Buy a US number in Telnyx, create a SIP '
+    'connection, then add the credential as explained in PHASE3.md. '
+    'No call was made and no balance was charged.';
+
+const String kSmsNotConfiguredMessage =
+    'SMS is not set up yet, so this message was saved but NOT sent. '
+    'It will send once the Telnyx number and SMS backend are ready '
+    '(see PHASE3.md).';
+
+enum CallPhase {
+  idle,
+  connecting,
+  ringing,
+  inCall,
+  incoming,
+  ended,
+  notConfigured,
+  error,
+}
+
+class CallEvent {
+  const CallEvent(this.phase, {this.number = '', this.message = ''});
+
+  final CallPhase phase;
+  final String number;
+  final String message;
+}
+
+/// Voice calling abstraction so the UI never talks to the SDK directly.
+abstract class CallingService {
+  bool get isConfigured;
+  String get callerNumber;
+  Stream<CallEvent> get events;
+
+  /// Non-secret settings (caller number, SIP username) may also come from
+  /// the user's Supabase `telnyx_settings` row.
+  void updateConfig({String? callerNumber, String? sipUser});
+
+  Future<void> connect();
+  Future<void> call(
+    String destination, {
+    required String callerName,
+    required String callerNumber,
+  });
+  Future<void> answer({required String callerName});
+  Future<void> decline();
+  Future<void> hangUp();
+  void setMuted(bool muted);
+  void setHold(bool hold);
+  void setSpeaker(bool speaker);
+  void dispose();
+}
+
+/// Real Telnyx WebRTC implementation (Android / iOS / Web).
+class TelnyxCallingService implements CallingService {
+  TelnyxCallingService()
+    : _sipUser = kTelnyxSipUser,
+      _callerNumber = kTelnyxCallerNumber;
+
+  final TelnyxClient _client = TelnyxClient();
+  final StreamController<CallEvent> _events =
+      StreamController<CallEvent>.broadcast();
+  Call? _call;
+  IncomingInviteParams? _invite;
+  String _sipUser;
+  String _callerNumber;
+  bool _connectStarted = false;
+  Completer<void>? _ready;
+
+  @override
+  String get callerNumber => _callerNumber;
+
+  @override
+  bool get isConfigured =>
+      _callerNumber.trim().isNotEmpty &&
+      (kTelnyxToken.isNotEmpty ||
+          (_sipUser.trim().isNotEmpty && kTelnyxSipPassword.isNotEmpty));
+
+  @override
+  Stream<CallEvent> get events => _events.stream;
+
+  @override
+  void updateConfig({String? callerNumber, String? sipUser}) {
+    if (callerNumber != null && callerNumber.trim().isNotEmpty) {
+      _callerNumber = callerNumber.trim();
+    }
+    if (sipUser != null && sipUser.trim().isNotEmpty) {
+      _sipUser = sipUser.trim();
+    }
+  }
+
+  void _emit(CallPhase phase, {String number = '', String message = ''}) {
+    if (!_events.isClosed) {
+      _events.add(CallEvent(phase, number: number, message: message));
+    }
+  }
+
+  void _attachCallState(Call call) {
+    // The SDK ships a placeholder callback; overriding it is the
+    // documented way to observe call state.
+    call.callHandler.onCallStateChanged = (state) {
+      switch (state) {
+        case CallState.connecting:
+        case CallState.newCall:
+          _emit(CallPhase.connecting);
+        case CallState.ringing:
+          _emit(CallPhase.ringing);
+        case CallState.active:
+          _emit(CallPhase.inCall);
+        case CallState.held:
+          _emit(CallPhase.inCall, message: 'On hold');
+        case CallState.done:
+        case CallState.dropped:
+          _emit(CallPhase.ended);
+        case CallState.error:
+          _emit(CallPhase.error, message: 'The call could not be completed.');
+        case CallState.reconnecting:
+        case CallState.renegotiation:
+          _emit(CallPhase.connecting, message: 'Reconnecting...');
+      }
+    };
+  }
+
+  @override
+  Future<void> connect() async {
+    if (!isConfigured) {
+      _emit(CallPhase.notConfigured, message: kTelnyxNotConfiguredMessage);
+      return;
+    }
+    if (_connectStarted) return;
+    _connectStarted = true;
+    _ready = Completer<void>();
+    _client.onSocketMessageReceived = (TelnyxMessage message) {
+      switch (message.socketMethod) {
+        case SocketMethod.clientReady:
+        case SocketMethod.login:
+          if (!(_ready?.isCompleted ?? true)) _ready?.complete();
+          _emit(CallPhase.idle, message: 'Connected to Telnyx.');
+        case SocketMethod.invite:
+          _invite = message.message.inviteParams;
+          _emit(
+            CallPhase.incoming,
+            number: _invite?.callerIdNumber ?? 'Unknown number',
+          );
+        case SocketMethod.ringing:
+          _emit(CallPhase.ringing);
+        case SocketMethod.answer:
+          _emit(CallPhase.inCall);
+        case SocketMethod.bye:
+          _emit(CallPhase.ended);
+      }
+    };
+    try {
+      if (kTelnyxToken.isNotEmpty) {
+        _client.connectWithToken(
+          TokenConfig(
+            sipToken: kTelnyxToken,
+            sipCallerIDName: 'E-Caller',
+            sipCallerIDNumber: _callerNumber,
+            logLevel: LogLevel.none,
+            debug: false,
+          ),
+        );
+      } else {
+        _client.connectWithCredential(
+          CredentialConfig(
+            sipUser: _sipUser,
+            sipPassword: kTelnyxSipPassword,
+            sipCallerIDName: 'E-Caller',
+            sipCallerIDNumber: _callerNumber,
+            logLevel: LogLevel.none,
+            debug: false,
+          ),
+        );
+      }
+    } catch (_) {
+      _connectStarted = false;
+      _emit(
+        CallPhase.error,
+        message: 'Could not connect to Telnyx. Check the SIP credential.',
+      );
+    }
+  }
+
+  @override
+  Future<void> call(
+    String destination, {
+    required String callerName,
+    required String callerNumber,
+  }) async {
+    if (!isConfigured) {
+      _emit(CallPhase.notConfigured, message: kTelnyxNotConfiguredMessage);
+      return;
+    }
+    _emit(CallPhase.connecting, number: destination);
+    await connect();
+    try {
+      await _ready?.future.timeout(const Duration(seconds: 15));
+    } catch (_) {
+      _emit(
+        CallPhase.error,
+        message: 'Telnyx did not become ready. Check the SIP credential '
+            'and your internet connection.',
+      );
+      return;
+    }
+    _call = _client.newInvite(
+      callerName,
+      callerNumber.isNotEmpty ? callerNumber : _callerNumber,
+      destination,
+      'ecaller',
+    );
+    _attachCallState(_call!);
+  }
+
+  @override
+  Future<void> answer({required String callerName}) async {
+    final invite = _invite;
+    if (invite == null) return;
+    _emit(CallPhase.connecting, number: invite.callerIdNumber ?? '');
+    _call = _client.acceptCall(
+      invite,
+      callerName,
+      _callerNumber,
+      'ecaller',
+    );
+    _attachCallState(_call!);
+    _invite = null;
+  }
+
+  @override
+  Future<void> decline() async {
+    final invite = _invite;
+    _invite = null;
+    if (invite?.callID != null) {
+      _client.getCallOrNull(invite!.callID!)?.endCall();
+    } else {
+      _call?.endCall();
+    }
+    _emit(CallPhase.ended);
+  }
+
+  @override
+  Future<void> hangUp() async {
+    _call?.endCall();
+    _call = null;
+  }
+
+  @override
+  void setMuted(bool muted) => _call?.setMuteState(muted);
+
+  @override
+  void setHold(bool hold) {
+    final call = _call;
+    if (call != null && call.onHold != hold) call.onHoldUnholdPressed();
+  }
+
+  @override
+  void setSpeaker(bool speaker) => _call?.enableSpeakerPhone(speaker);
+
+  @override
+  void dispose() {
+    _client.disconnect();
+    _events.close();
+  }
+}
+
+/// SMS abstraction. Real sending must go through a backend that holds the
+/// Telnyx API key; the app itself never sends SMS directly.
+abstract class MessagingService {
+  bool get isConfigured;
+  Future<bool> sendSms({
+    required String to,
+    required String from,
+    required String text,
+  });
+}
+
+class SupabaseMessagingService implements MessagingService {
+  @override
+  bool get isConfigured => kTelnyxSmsBackendReady;
+
+  @override
+  Future<bool> sendSms({
+    required String to,
+    required String from,
+    required String text,
+  }) async {
+    if (!isConfigured) return false;
+    try {
+      await supabase.functions.invoke(
+        'send-sms',
+        body: {'to': to, 'from': from, 'text': text},
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
 class NavItem {
   const NavItem(this.title, this.subtitle, this.icon);
 
@@ -858,7 +1184,17 @@ class _EcallerHomeState extends State<EcallerHome> {
   final TextEditingController _callboxSearchController =
       TextEditingController();
   String _historyFilter = 'All';
-  final List<String> _chatMessages = [];
+  final List<Map<String, String>> _chatMessages = [];
+  final TextEditingController _replyController = TextEditingController();
+  final CallingService _calling = TelnyxCallingService();
+  final MessagingService _messaging = SupabaseMessagingService();
+  StreamSubscription<CallEvent>? _callSub;
+  CallPhase _callPhase = CallPhase.idle;
+  String _callDirection = 'Outgoing';
+  String _incomingNumber = '';
+  bool _callConnected = false;
+  bool _callLogged = true;
+  bool _freeSupportCall = false;
   bool _voicemailStarted = false;
   bool _voicemailPlaying = false;
   int _voicemailSeconds = 0;
@@ -994,6 +1330,292 @@ class _EcallerHomeState extends State<EcallerHome> {
   };
 
   @override
+  void initState() {
+    super.initState();
+    _callSub = _calling.events.listen(_onCallEvent);
+    _loadPhase3Data();
+  }
+
+  User? get _user => supabase.auth.currentUser;
+
+  Future<void> _loadPhase3Data() async {
+    final user = _user;
+    if (user == null) return; // Guest preview stays local-only.
+    try {
+      final contacts = await supabase
+          .from('contacts')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false);
+      final calls = await supabase
+          .from('calls')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(100);
+      final messages = await supabase
+          .from('messages')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(100);
+      final numbers = await supabase
+          .from('virtual_numbers')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false);
+      final ivr = await supabase
+          .from('ivr_settings')
+          .select()
+          .eq('user_id', user.id)
+          .maybeSingle();
+      final telnyx = await supabase
+          .from('telnyx_settings')
+          .select()
+          .eq('user_id', user.id)
+          .maybeSingle();
+      if (!mounted) return;
+      setState(() {
+        _contacts
+          ..clear()
+          ..addAll([
+            for (final row in contacts)
+              {
+                'id': '${row['id'] ?? ''}',
+                'name': '${row['name'] ?? ''}',
+                'number': '${row['phone'] ?? ''}',
+                'note': '${row['note'] ?? 'Contact'}',
+              },
+          ]);
+        _calls
+          ..clear()
+          ..addAll([
+            for (final row in calls)
+              CallItem(
+                name: '${row['direction'] ?? ''}' == 'incoming'
+                    ? 'Incoming Call'
+                    : '${row['direction'] ?? ''}' == 'missed'
+                    ? 'Missed Call'
+                    : 'Outgoing Call',
+                number:
+                    '${row['direction'] ?? ''}' == 'outgoing'
+                        ? '${row['to_number'] ?? ''}'
+                        : '${row['from_number'] ?? ''}',
+                type: switch ('${row['direction'] ?? ''}') {
+                  'incoming' => 'Incoming',
+                  'missed' => 'Missed',
+                  _ => 'Outgoing',
+                },
+                time: '${row['created_at'] ?? ''}'.length >= 16
+                    ? '${row['created_at']}'.substring(0, 16)
+                    : 'Earlier',
+                duration: _formatTime(
+                  (row['duration_seconds'] as num?)?.toInt() ?? 0,
+                ),
+                recorded: row['recording_url'] != null,
+              ),
+          ]);
+        _chatMessages
+          ..clear()
+          ..addAll([
+            for (final row in messages)
+              {
+                'body': '${row['body'] ?? ''}',
+                'to': '${row['to_number'] ?? ''}',
+                'from': '${row['from_number'] ?? ''}',
+                'direction': '${row['direction'] ?? 'outgoing'}',
+                'status': '${row['status'] ?? 'sent'}',
+              },
+          ]);
+        _numbers
+          ..clear()
+          ..addAll([
+            for (final row in numbers)
+              {
+                'id': '${row['id'] ?? ''}',
+                'number': (row['phone_number'] ?? '').toString().isEmpty
+                    ? 'Number request pending'
+                    : '${row['phone_number']}',
+                'country': '${row['country'] ?? ''}',
+                'status': '${row['status'] ?? 'Pending'}',
+                'assigned': '${row['assigned_to'] ?? 'Main line'}',
+              },
+          ]);
+        if (ivr != null) {
+          _ivrRouting['Press 1'] = '${ivr['press_1'] ?? _ivrRouting['Press 1']}';
+          _ivrRouting['Press 2'] = '${ivr['press_2'] ?? _ivrRouting['Press 2']}';
+          _ivrRouting['Press 3'] = '${ivr['press_3'] ?? _ivrRouting['Press 3']}';
+          _ivrRouting['After hours'] =
+              '${ivr['after_hours'] ?? _ivrRouting['After hours']}';
+        }
+      });
+      if (telnyx != null) {
+        _calling.updateConfig(
+          callerNumber: '${telnyx['caller_number'] ?? ''}',
+          sipUser: '${telnyx['sip_username'] ?? ''}',
+        );
+        final caller = _calling.callerNumber;
+        if (caller.isNotEmpty && mounted) {
+          setState(() => _callFrom = caller);
+        }
+      }
+      if (_calling.isConfigured) {
+        await _calling.connect();
+      }
+    } catch (_) {
+      // Tables may not exist yet if the updated schema.sql has not been
+      // run. The app keeps working locally; PHASE3.md says to run it.
+    }
+  }
+
+  void _onCallEvent(CallEvent event) {
+    if (!mounted) return;
+    switch (event.phase) {
+      case CallPhase.incoming:
+        setState(() {
+          _callPhase = CallPhase.incoming;
+          _incomingNumber = event.number;
+          _callDirection = 'Incoming';
+          _callLogged = false;
+          _callConnected = false;
+          _callSeconds = 0;
+        });
+      case CallPhase.connecting:
+      case CallPhase.ringing:
+        if (_activeCallNumber.isNotEmpty ||
+            _callPhase == CallPhase.incoming) {
+          setState(() => _callPhase = event.phase);
+        }
+      case CallPhase.inCall:
+        setState(() {
+          _callPhase = CallPhase.inCall;
+          _callConnected = true;
+          if (_activeCallNumber.isEmpty) {
+            _activeCallNumber = _incomingNumber;
+          }
+        });
+        _callTimer?.cancel();
+        _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) setState(() => _callSeconds++);
+        });
+      case CallPhase.ended:
+        _finishCall(remoteEnded: true);
+      case CallPhase.notConfigured:
+        _toast(event.message.isEmpty
+            ? kTelnyxNotConfiguredMessage
+            : event.message);
+      case CallPhase.error:
+        _toast(event.message.isEmpty ? 'Call failed.' : event.message);
+        _finishCall(remoteEnded: true);
+      case CallPhase.idle:
+        break;
+    }
+  }
+
+  Future<void> _logCallToSupabase({
+    required String direction,
+    required String number,
+    required int durationSeconds,
+    required String status,
+  }) async {
+    final user = _user;
+    if (user == null) return;
+    try {
+      await supabase.from('calls').insert({
+        'user_id': user.id,
+        'direction': direction,
+        'from_number': direction == 'outgoing'
+            ? _calling.callerNumber
+            : number,
+        'to_number': direction == 'outgoing'
+            ? number
+            : _calling.callerNumber,
+        'duration_seconds': durationSeconds,
+        'status': status,
+      });
+    } catch (_) {
+      // Schema not updated yet; the local history entry still shows.
+    }
+  }
+
+  void _finishCall({bool remoteEnded = false}) {
+    if (_callLogged) {
+      if (mounted && _callPhase == CallPhase.incoming) {
+        setState(() => _callPhase = CallPhase.idle);
+      }
+      return;
+    }
+    _callLogged = true;
+    _callTimer?.cancel();
+    final number = _activeCallNumber.isNotEmpty
+        ? _activeCallNumber
+        : _incomingNumber;
+    final seconds = _callSeconds;
+    final wasConnected = _callConnected;
+    final direction = _callDirection;
+    final missed = direction == 'Incoming' && !wasConnected;
+    final status = missed
+        ? 'missed'
+        : wasConnected
+        ? 'completed'
+        : 'cancelled';
+    var cost = 0.0;
+    if (wasConnected && !_freeSupportCall && seconds > 0) {
+      final minutes = seconds <= 60 ? 1 : (seconds / 60).ceil();
+      final isPhilippines =
+          number.replaceAll(' ', '').startsWith('+63');
+      final rate = isPhilippines ? 1.49 : 0.99;
+      cost = minutes * rate > _balance ? _balance : minutes * rate;
+    }
+    if (!mounted) return;
+    setState(() {
+      _balance -= cost;
+      if (number.isNotEmpty) {
+        _calls.insert(
+          0,
+          CallItem(
+            name: missed
+                ? 'Missed Call'
+                : direction == 'Incoming'
+                ? 'Incoming Call'
+                : 'Outgoing Call',
+            number: number,
+            type: missed ? 'Missed' : direction,
+            time: 'Just now',
+            duration: _formatTime(seconds),
+            recorded: _autoRecord && wasConnected,
+          ),
+        );
+      }
+      _activeCallNumber = '';
+      _incomingNumber = '';
+      _callSeconds = 0;
+      _callPhase = CallPhase.idle;
+      _callConnected = false;
+      _freeSupportCall = false;
+    });
+    _logCallToSupabase(
+      direction: missed
+          ? 'missed'
+          : direction == 'Incoming'
+          ? 'incoming'
+          : 'outgoing',
+      number: number,
+      durationSeconds: seconds,
+      status: status,
+    );
+    if (wasConnected) {
+      _toast(
+        cost > 0
+            ? 'Call ended. Charge: ${_money(cost)}'
+            : 'Call ended.',
+      );
+    } else if (missed) {
+      _toast('Missed call from $number.');
+    }
+  }
+
+  @override
   void dispose() {
     _quickDialController.dispose();
     _dialController.dispose();
@@ -1002,6 +1624,9 @@ class _EcallerHomeState extends State<EcallerHome> {
     _callboxSearchController.dispose();
     _voicemailTimer?.cancel();
     _callTimer?.cancel();
+    _replyController.dispose();
+    _callSub?.cancel();
+    _calling.dispose();
     super.dispose();
   }
 
@@ -1053,10 +1678,18 @@ class _EcallerHomeState extends State<EcallerHome> {
     return '$minutes:$secs';
   }
 
-  void _startCall(String number, {bool freeSupportCall = false}) {
+  Future<void> _startCall(
+    String number, {
+    bool freeSupportCall = false,
+  }) async {
     final cleanNumber = number.trim();
     if (cleanNumber.isEmpty) {
       _toast('Enter a phone number first.');
+      return;
+    }
+    if (!_calling.isConfigured) {
+      // Honest state: no number/credential yet, so no fake call.
+      _toast(kTelnyxNotConfiguredMessage);
       return;
     }
     if (!freeSupportCall && _balance <= 0) {
@@ -1069,44 +1702,51 @@ class _EcallerHomeState extends State<EcallerHome> {
       _selectedIndex = 2;
       _dialController.text = cleanNumber;
       _activeCallNumber = cleanNumber;
+      _callDirection = 'Outgoing';
+      _callPhase = CallPhase.connecting;
+      _callConnected = false;
+      _callLogged = false;
+      _freeSupportCall = freeSupportCall;
       _callSeconds = 0;
       _muted = false;
       _onHold = false;
       _speaker = false;
       _recordingCall = _autoRecord;
     });
-    _callTimer?.cancel();
-    _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _callSeconds++);
-    });
+    await _calling.call(
+      cleanNumber,
+      callerName: widget.userName,
+      callerNumber: _callFrom,
+    );
   }
 
-  void _endCall() {
-    _callTimer?.cancel();
-    final minutes = _callSeconds <= 60 ? 1 : (_callSeconds / 60).ceil();
-    final isPhilippines = _activeCallNumber
-        .replaceAll(' ', '')
-        .startsWith('+63');
-    final rate = isPhilippines ? 1.49 : 0.99;
-    final cost = minutes * rate > _balance ? _balance : minutes * rate;
+  Future<void> _answerIncoming() async {
     setState(() {
-      _balance -= cost;
-      _calls.insert(
-        0,
-        CallItem(
-          name: 'Outgoing Call',
-          number: _activeCallNumber,
-          type: 'Outgoing',
-          time: 'Just now',
-          duration: _formatTime(_callSeconds),
-          recorded: _autoRecord,
-        ),
-      );
-      _activeCallNumber = '';
-      _callSeconds = 0;
+      _activeCallNumber = _incomingNumber;
+      _callPhase = CallPhase.connecting;
+      if (_selectedIndex != 2) _pageHistory.add(_selectedIndex);
+      _selectedIndex = 2;
     });
-    _toast('Call ended. Charge: ${_money(cost)}');
+    await _calling.answer(callerName: widget.userName);
   }
+
+  Future<void> _declineIncoming() async {
+    await _calling.decline();
+    _finishCall();
+  }
+
+  Future<void> _endCall() async {
+    await _calling.hangUp();
+    _finishCall();
+  }
+
+  String get _callStatusLabel => switch (_callPhase) {
+    CallPhase.connecting => 'Connecting...',
+    CallPhase.ringing => 'Ringing...',
+    CallPhase.inCall => _onHold ? 'On hold' : 'In call',
+    CallPhase.incoming => 'Incoming call',
+    _ => '',
+  };
 
   Widget _sidebar({bool inDrawer = false}) {
     return Container(
@@ -1634,7 +2274,12 @@ class _EcallerHomeState extends State<EcallerHome> {
         )
         .toList();
     final visibleMessages = _chatMessages
-        .where((message) => message.toLowerCase().contains(callboxQuery))
+        .where(
+          (message) =>
+              '${message['body']} ${message['to']} ${message['from']}'
+                  .toLowerCase()
+                  .contains(callboxQuery),
+        )
         .toList();
     return _pageShell(
       Column(
@@ -1646,6 +2291,44 @@ class _EcallerHomeState extends State<EcallerHome> {
             decoration: const InputDecoration(
               hintText: 'Search calls, SMS and voicemail',
               prefixIcon: Icon(Icons.search),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _replyController,
+                      decoration: const InputDecoration(
+                        hintText:
+                            'Write a reply... (number first, e.g. +1...: hello)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    onPressed: () async {
+                      final raw = _replyController.text.trim();
+                      final split = raw.indexOf(':');
+                      if (split <= 0) {
+                        _toast(
+                          'Type the number, a colon, then your message. '
+                          'Example: +14155550123: Hello!',
+                        );
+                        return;
+                      }
+                      final to = raw.substring(0, split).trim();
+                      final text = raw.substring(split + 1).trim();
+                      _replyController.clear();
+                      await _sendSms(to: to, text: text);
+                    },
+                    child: const Text('Send'),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -1662,11 +2345,17 @@ class _EcallerHomeState extends State<EcallerHome> {
               child: Card(
                 child: ListTile(
                   leading: const CircleAvatar(child: Icon(Icons.sms_outlined)),
-                  title: const Text(
-                    'SMS',
-                    style: TextStyle(fontWeight: FontWeight.w900),
+                  title: Text(
+                    message['direction'] == 'incoming'
+                        ? 'SMS from ${message['from']}'
+                        : 'SMS to ${message['to']}',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
                   ),
-                  subtitle: Text(message),
+                  subtitle: Text(
+                    message['status'] == 'not_sent'
+                        ? '${message['body']}\nNot sent yet — SMS is not set up.'
+                        : '${message['body']}',
+                  ),
                 ),
               ),
             ),
@@ -1838,11 +2527,20 @@ class _EcallerHomeState extends State<EcallerHome> {
                           child: Column(
                             children: [
                               Text(
-                                'Calling $_activeCallNumber',
+                                _callDirection == 'Incoming'
+                                    ? 'Call with $_activeCallNumber'
+                                    : 'Calling $_activeCallNumber',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w900,
                                 ),
                               ),
+                              if (_callStatusLabel.isNotEmpty)
+                                Text(
+                                  _callStatusLabel,
+                                  style: const TextStyle(
+                                    color: Colors.black54,
+                                  ),
+                                ),
                               const SizedBox(height: 6),
                               Text(
                                 _formatTime(_callSeconds),
@@ -1858,18 +2556,24 @@ class _EcallerHomeState extends State<EcallerHome> {
                                 runSpacing: 8,
                                 children: [
                                   OutlinedButton(
-                                    onPressed: () =>
-                                        setState(() => _muted = !_muted),
+                                    onPressed: () {
+                                      setState(() => _muted = !_muted);
+                                      _calling.setMuted(_muted);
+                                    },
                                     child: Text(_muted ? 'Unmute' : 'Mute'),
                                   ),
                                   OutlinedButton(
-                                    onPressed: () =>
-                                        setState(() => _onHold = !_onHold),
+                                    onPressed: () {
+                                      setState(() => _onHold = !_onHold);
+                                      _calling.setHold(_onHold);
+                                    },
                                     child: Text(_onHold ? 'Resume' : 'Hold'),
                                   ),
                                   OutlinedButton(
-                                    onPressed: () =>
-                                        setState(() => _speaker = !_speaker),
+                                    onPressed: () {
+                                      setState(() => _speaker = !_speaker);
+                                      _calling.setSpeaker(_speaker);
+                                    },
                                     child: Text(
                                       _speaker ? 'Speaker On' : 'Speaker',
                                     ),
@@ -1914,8 +2618,8 @@ class _EcallerHomeState extends State<EcallerHome> {
               padding: const EdgeInsets.all(22),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: const [
-                  Text(
+                children: [
+                  const Text(
                     'Call rates',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
                   ),
@@ -1929,8 +2633,23 @@ class _EcallerHomeState extends State<EcallerHome> {
                   SizedBox(height: 8),
                   Text('Philippines: \$1.49/min'),
                   SizedBox(height: 8),
-                  Text(
+                  const Text(
                     'A recording notice should play before real recorded calls.',
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _calling.isConfigured
+                        ? 'Telnyx calling is set up. Caller number: '
+                              '${_calling.callerNumber}'
+                        : 'Telnyx calling is not set up yet. Buy a US '
+                              'number and add the SIP credential '
+                              '(see PHASE3.md) to enable real calls.',
+                    style: TextStyle(
+                      color: _calling.isConfigured
+                          ? const Color(0xFF16865C)
+                          : const Color(0xFFB54708),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ],
               ),
@@ -1979,8 +2698,10 @@ class _EcallerHomeState extends State<EcallerHome> {
       ),
     );
     if (sent == true && number.text.trim().isNotEmpty) {
-      setState(() => _activeCallNumber = number.text.trim());
-      _toast('Call transferred to ${number.text.trim()}.');
+      _toast(
+        'Call transfer is not enabled yet. It needs Telnyx Call Control '
+        'on the backend, planned after basic calling works.',
+      );
     }
   }
 
@@ -2019,6 +2740,15 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
     if (saved == true) {
       setState(() => number['assigned'] = assigned);
+      final id = number['id'] ?? '';
+      if (id.isNotEmpty && _user != null) {
+        try {
+          await supabase
+              .from('virtual_numbers')
+              .update({'assigned_to': assigned})
+              .eq('id', id);
+        } catch (_) {}
+      }
       _toast('${number['number']} assigned to $assigned.');
     }
   }
@@ -2182,15 +2912,38 @@ class _EcallerHomeState extends State<EcallerHome> {
       ),
     );
     if (saved == true) {
-      setState(() {
-        _numbers.add({
-          'number': 'Number request pending',
-          'country': country,
-          'status': 'Pending',
-          'assigned': assigned,
-        });
-      });
-      _toast('Number request submitted for $country.');
+      final entry = {
+        'id': '',
+        'number': 'Number request pending',
+        'country': country,
+        'status': 'Pending',
+        'assigned': assigned,
+      };
+      final user = _user;
+      if (user != null) {
+        try {
+          final row = await supabase
+              .from('virtual_numbers')
+              .insert({
+                'user_id': user.id,
+                'phone_number': null,
+                'country': country,
+                'assigned_to': assigned,
+                'status': 'Pending',
+              })
+              .select()
+              .single();
+          entry['id'] = '${row['id'] ?? ''}';
+        } catch (_) {
+          // Schema not updated yet; request still shows locally.
+        }
+      }
+      if (!mounted) return;
+      setState(() => _numbers.add(entry));
+      _toast(
+        'Number request submitted for $country. Real numbers are bought '
+        'in the Telnyx portal (see PHASE3.md).',
+      );
     }
   }
 
@@ -2303,15 +3056,89 @@ class _EcallerHomeState extends State<EcallerHome> {
     if (saved == true &&
         name.text.trim().isNotEmpty &&
         number.text.trim().isNotEmpty) {
-      setState(
-        () => _contacts.insert(0, {
-          'name': name.text.trim(),
-          'number': number.text.trim(),
-          'note': note.text.trim().isEmpty ? 'Contact' : note.text.trim(),
-        }),
+      final entry = {
+        'id': '',
+        'name': name.text.trim(),
+        'number': number.text.trim(),
+        'note': note.text.trim().isEmpty ? 'Contact' : note.text.trim(),
+      };
+      final user = _user;
+      var savedToDb = false;
+      if (user != null) {
+        try {
+          final row = await supabase
+              .from('contacts')
+              .insert({
+                'user_id': user.id,
+                'name': entry['name'],
+                'phone': entry['number'],
+                'note': entry['note'],
+              })
+              .select()
+              .single();
+          entry['id'] = '${row['id'] ?? ''}';
+          savedToDb = true;
+        } catch (_) {
+          savedToDb = false;
+        }
+      }
+      if (!mounted) return;
+      setState(() => _contacts.insert(0, entry));
+      _toast(
+        savedToDb
+            ? 'Contact saved. It will still be here after refresh.'
+            : user == null
+            ? 'Contact saved for this preview. Log in to save it '
+                  'permanently.'
+            : 'Contact saved on this device only. Run the updated '
+                  'schema.sql in Supabase to save it permanently.',
       );
-      _toast('Contact saved.');
     }
+  }
+
+  Future<void> _sendSms({
+    required String to,
+    required String text,
+    String contactName = '',
+  }) async {
+    final cleanText = text.trim();
+    if (cleanText.isEmpty || to.trim().isEmpty) return;
+    final from = _calling.callerNumber.isNotEmpty
+        ? _calling.callerNumber
+        : _callFrom;
+    final sent = await _messaging.sendSms(
+      to: to.trim(),
+      from: from,
+      text: cleanText,
+    );
+    final entry = {
+      'body': cleanText,
+      'to': to.trim(),
+      'from': from,
+      'direction': 'outgoing',
+      'status': sent ? 'sent' : 'not_sent',
+    };
+    if (mounted) setState(() => _chatMessages.insert(0, entry));
+    final user = _user;
+    if (user != null) {
+      try {
+        await supabase.from('messages').insert({
+          'user_id': user.id,
+          'direction': 'outgoing',
+          'from_number': from,
+          'to_number': to.trim(),
+          'body': cleanText,
+          'status': sent ? 'sent' : 'not_sent',
+        });
+      } catch (_) {
+        // Schema not updated yet; message still shows in Callbox.
+      }
+    }
+    _toast(
+      sent
+          ? 'SMS sent${contactName.isEmpty ? '' : ' to $contactName'}.'
+          : kSmsNotConfiguredMessage,
+    );
   }
 
   Future<void> _showSmsComposer(Map<String, String> contact) async {
@@ -2340,8 +3167,11 @@ class _EcallerHomeState extends State<EcallerHome> {
       ),
     );
     if (sent == true && message.text.trim().isNotEmpty) {
-      setState(() => _chatMessages.add(message.text.trim()));
-      _toast('SMS sent to ${contact['name']}.');
+      await _sendSms(
+        to: contact['number']!,
+        text: message.text,
+        contactName: contact['name']!,
+      );
     }
   }
 
@@ -2844,7 +3674,32 @@ class _EcallerHomeState extends State<EcallerHome> {
               ),
               const SizedBox(height: 18),
               FilledButton(
-                onPressed: () => _toast('IVR settings saved.'),
+                onPressed: () async {
+                  final user = _user;
+                  if (user == null) {
+                    _toast(
+                      'IVR settings saved for this preview. Log in to '
+                      'save them permanently.',
+                    );
+                    return;
+                  }
+                  try {
+                    await supabase.from('ivr_settings').upsert({
+                      'user_id': user.id,
+                      'press_1': _ivrRouting['Press 1'],
+                      'press_2': _ivrRouting['Press 2'],
+                      'press_3': _ivrRouting['Press 3'],
+                      'after_hours': _ivrRouting['After hours'],
+                      'updated_at': DateTime.now().toUtc().toIso8601String(),
+                    });
+                    _toast('IVR settings saved.');
+                  } catch (_) {
+                    _toast(
+                      'IVR settings kept on this device only. Run the '
+                      'updated schema.sql in Supabase, then save again.',
+                    );
+                  }
+                },
                 child: const Text('Save IVR'),
               ),
             ],
@@ -3352,14 +4207,87 @@ class _EcallerHomeState extends State<EcallerHome> {
               const SizedBox(width: 8),
             ],
           ),
-          body: isWide
-              ? Row(
-                  children: [
-                    _sidebar(),
-                    Expanded(child: _currentPage()),
-                  ],
-                )
-              : _currentPage(),
+          body: Stack(
+            children: [
+              isWide
+                  ? Row(
+                      children: [
+                        _sidebar(),
+                        Expanded(child: _currentPage()),
+                      ],
+                    )
+                  : _currentPage(),
+              if (_callPhase == CallPhase.incoming)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: Colors.black54,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(28),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const CircleAvatar(
+                                  radius: 36,
+                                  child: Icon(
+                                    Icons.call_received,
+                                    size: 34,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                const Text(
+                                  'Incoming call',
+                                  style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _incomingNumber,
+                                  style: const TextStyle(fontSize: 18),
+                                ),
+                                const SizedBox(height: 24),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: FilledButton.icon(
+                                        onPressed: _declineIncoming,
+                                        icon: const Icon(Icons.call_end),
+                                        label: const Text('Decline'),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFFD92D20),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: FilledButton.icon(
+                                        onPressed: _answerIncoming,
+                                        icon: const Icon(Icons.call),
+                                        label: const Text('Answer'),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFF16865C),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           bottomNavigationBar: isWide
               ? null
               : NavigationBar(
