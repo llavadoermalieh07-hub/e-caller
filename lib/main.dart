@@ -787,11 +787,12 @@ class CallEvent {
 abstract class CallingService {
   bool get isConfigured;
   String get callerNumber;
+  String get sipUser;
   Stream<CallEvent> get events;
 
   /// Non-secret settings (caller number, SIP username) may also come from
   /// the user's Supabase `telnyx_settings` row.
-  void updateConfig({String? callerNumber, String? sipUser});
+  void updateConfig({String? callerNumber, String? sipUser, String? sipPassword});
 
   Future<void> connect();
   Future<void> call(
@@ -812,6 +813,7 @@ abstract class CallingService {
 class TelnyxCallingService implements CallingService {
   TelnyxCallingService()
     : _sipUser = kTelnyxSipUser,
+      _sipPassword = kTelnyxSipPassword,
       _callerNumber = kTelnyxCallerNumber;
 
   final TelnyxClient _client = TelnyxClient();
@@ -820,6 +822,7 @@ class TelnyxCallingService implements CallingService {
   Call? _call;
   IncomingInviteParams? _invite;
   String _sipUser;
+  String _sipPassword;
   String _callerNumber;
   bool _connectStarted = false;
   Completer<void>? _ready;
@@ -828,22 +831,35 @@ class TelnyxCallingService implements CallingService {
   String get callerNumber => _callerNumber;
 
   @override
+  String get sipUser => _sipUser;
+
+  @override
   bool get isConfigured =>
       _callerNumber.trim().isNotEmpty &&
       (kTelnyxToken.isNotEmpty ||
-          (_sipUser.trim().isNotEmpty && kTelnyxSipPassword.isNotEmpty));
+          (_sipUser.trim().isNotEmpty && _sipPassword.isNotEmpty));
 
   @override
   Stream<CallEvent> get events => _events.stream;
 
   @override
-  void updateConfig({String? callerNumber, String? sipUser}) {
+  void updateConfig({String? callerNumber, String? sipUser, String? sipPassword}) {
     if (callerNumber != null && callerNumber.trim().isNotEmpty) {
       _callerNumber = callerNumber.trim();
     }
     if (sipUser != null && sipUser.trim().isNotEmpty) {
       _sipUser = sipUser.trim();
     }
+    if (sipPassword != null && sipPassword.isNotEmpty) {
+      _sipPassword = sipPassword;
+    }
+    // New settings must reconnect from scratch; a stuck or failed login
+    // attempt must never block the next try.
+    _connectStarted = false;
+    _ready = null;
+    try {
+      _client.disconnect();
+    } catch (_) {}
   }
 
   void _emit(CallPhase phase, {String number = '', String message = ''}) {
@@ -914,7 +930,7 @@ class TelnyxCallingService implements CallingService {
             sipToken: kTelnyxToken,
             sipCallerIDName: 'E-Caller',
             sipCallerIDNumber: _callerNumber,
-            logLevel: LogLevel.none,
+            logLevel: LogLevel.error,
             debug: false,
           ),
         );
@@ -922,10 +938,10 @@ class TelnyxCallingService implements CallingService {
         _client.connectWithCredential(
           CredentialConfig(
             sipUser: _sipUser,
-            sipPassword: kTelnyxSipPassword,
+            sipPassword: _sipPassword,
             sipCallerIDName: 'E-Caller',
             sipCallerIDNumber: _callerNumber,
-            logLevel: LogLevel.none,
+            logLevel: LogLevel.error,
             debug: false,
           ),
         );
@@ -954,10 +970,17 @@ class TelnyxCallingService implements CallingService {
     try {
       await _ready?.future.timeout(const Duration(seconds: 15));
     } catch (_) {
+      // Reset so pressing Call again (or saving Telnyx Setup again) makes a
+      // fresh login attempt instead of waiting on the dead one forever.
+      _connectStarted = false;
+      _ready = null;
+      try {
+        _client.disconnect();
+      } catch (_) {}
       _emit(
         CallPhase.error,
-        message: 'Telnyx did not become ready. Check the SIP credential '
-            'and your internet connection.',
+        message: 'Telnyx did not become ready. Open Telnyx Setup, check the '
+            'SIP username and password, then try again.',
       );
       return;
     }
@@ -2651,6 +2674,12 @@ class _EcallerHomeState extends State<EcallerHome> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _showTelnyxSetup,
+                    icon: const Icon(Icons.settings_phone_outlined),
+                    label: const Text('Telnyx Setup'),
+                  ),
                 ],
               ),
             ),
@@ -2669,6 +2698,82 @@ class _EcallerHomeState extends State<EcallerHome> {
         },
       ),
     );
+  }
+
+  /// In-app Telnyx setup so the SIP password is typed here, never in a long
+  /// terminal command. The password stays in memory only: it is not saved
+  /// to the database, git, or this device, so it is asked again after a
+  /// full page refresh.
+  Future<void> _showTelnyxSetup() async {
+    final user = TextEditingController(text: _calling.sipUser);
+    final caller = TextEditingController(text: _calling.callerNumber);
+    final password = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Telnyx Setup'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Type the SIP credential from your Telnyx E-Caller2 '
+                'connection. The password is never saved or sent anywhere '
+                'except Telnyx login.',
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: user,
+                decoration: const InputDecoration(labelText: 'SIP username'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: password,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'SIP password'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: caller,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Caller number',
+                  hintText: '+12132140898',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save & Connect'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      _calling.updateConfig(
+        sipUser: user.text,
+        sipPassword: password.text,
+        callerNumber: caller.text,
+      );
+      setState(() {});
+      if (_calling.isConfigured) {
+        await _calling.connect();
+        _toast('Connecting to Telnyx... then try Call again.');
+      } else {
+        _toast('Fill in SIP username, password, and caller number.');
+      }
+    }
+    user.dispose();
+    caller.dispose();
+    password.dispose();
   }
 
   Future<void> _showTransfer() async {
@@ -3984,6 +4089,12 @@ class _EcallerHomeState extends State<EcallerHome> {
                   },
                 ),
                 const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: _showTelnyxSetup,
+                  icon: const Icon(Icons.settings_phone_outlined),
+                  label: const Text('Telnyx Setup (calling)'),
+                ),
+                const SizedBox(height: 12),
                 FilledButton(
                   onPressed: () => _toast(
                     _language == 'Tagalog'
