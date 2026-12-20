@@ -903,6 +903,14 @@ class TelnyxCallingService implements CallingService {
     if (_connectStarted) return;
     _connectStarted = true;
     _ready = Completer<void>();
+    _client.onSocketErrorReceived = (TelnyxSocketError error) {
+      _connectStarted = false;
+      _emit(
+        CallPhase.error,
+        message:
+            'Telnyx error ${error.errorCode}: ${error.errorMessage}',
+      );
+    };
     _client.onSocketMessageReceived = (TelnyxMessage message) {
       switch (message.socketMethod) {
         case SocketMethod.clientReady:
@@ -930,8 +938,8 @@ class TelnyxCallingService implements CallingService {
             sipToken: kTelnyxToken,
             sipCallerIDName: 'E-Caller',
             sipCallerIDNumber: _callerNumber,
-            logLevel: LogLevel.error,
-            debug: false,
+            logLevel: LogLevel.all,
+            debug: true,
           ),
         );
       } else {
@@ -941,8 +949,8 @@ class TelnyxCallingService implements CallingService {
             sipPassword: _sipPassword,
             sipCallerIDName: 'E-Caller',
             sipCallerIDNumber: _callerNumber,
-            logLevel: LogLevel.error,
-            debug: false,
+            logLevel: LogLevel.all,
+            debug: true,
           ),
         );
       }
