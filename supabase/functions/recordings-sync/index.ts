@@ -77,6 +77,121 @@ async function sbPatch(
   }).catch(() => {});
 }
 
+// Downloads recording audio from a Telnyx download_urls link. Those
+// links are presigned S3 URLs (telnyxcloudstorage.com): sending an
+// Authorization header makes S3 reject the request ("only one auth
+// mechanism allowed"), which is why the first version of this
+// function - Bearer-only - got download_failed on every recording
+// while voicemail (bare fetch first) worked. So: bare first, Bearer
+// only as fallback, and log the real status/body on failure.
+async function downloadAudio(
+  downloadUrl: string,
+  apiKey: string,
+): Promise<ArrayBuffer | null> {
+  const attempts: Array<Record<string, string>> = [
+    {},
+    { Authorization: `Bearer ${apiKey}` },
+  ];
+  for (const headers of attempts) {
+    try {
+      const res = await fetch(downloadUrl, { headers, redirect: "follow" });
+      if (res.ok) {
+        const bytes = await res.arrayBuffer();
+        const type = res.headers.get("content-type") ?? "";
+        // An S3 error page can come back 200-ish/XML; never store it
+        // as audio.
+        if (bytes.byteLength > 0 && !type.includes("xml")) return bytes;
+        console.error(
+          `recordings-sync: download empty/xml (${bytes.byteLength} bytes, ${type})`,
+        );
+      } else {
+        const detail = (await res.text().catch(() => "")).slice(0, 300);
+        console.error(
+          `recordings-sync: download HTTP ${res.status} auth=${
+            headers.Authorization ? "bearer" : "bare"
+          } ${detail}`,
+        );
+      }
+    } catch (e) {
+      console.error(`recordings-sync: download error ${String(e)}`);
+    }
+  }
+  return null;
+}
+
+// Downloads + uploads audio for one recordings row and patches it
+// ready/download_failed. Returns the audio bytes on success.
+async function storeRecordingAudio(
+  supabaseUrl: string,
+  serviceKey: string,
+  apiKey: string,
+  userId: string,
+  rowId: string,
+  downloadUrl: string,
+  ext: string,
+): Promise<ArrayBuffer | null> {
+  const audioBytes = await downloadAudio(downloadUrl, apiKey);
+  if (!audioBytes) {
+    await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${rowId}`, {
+      status: "download_failed",
+      transcript_status: "failed",
+    });
+    return null;
+  }
+  const path = `${userId}/${rowId}.${ext}`;
+  const uploadRes = await fetch(
+    `${supabaseUrl}/storage/v1/object/recordings/${path}`,
+    {
+      method: "POST",
+      headers: {
+        ...sbHeaders(serviceKey),
+        "Content-Type": ext === "wav" ? "audio/wav" : "audio/mpeg",
+        "x-upsert": "true",
+      },
+      body: audioBytes,
+    },
+  );
+  if (!uploadRes.ok) {
+    console.error(
+      `recordings-sync: upload failed ${uploadRes.status} ${
+        await uploadRes.text().catch(() => "")
+      }`,
+    );
+    await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${rowId}`, {
+      status: "download_failed",
+      transcript_status: "failed",
+    });
+    return null;
+  }
+  await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${rowId}`, {
+    recording_path: path,
+    status: "ready",
+  });
+  return audioBytes;
+}
+
+// Fresh download URL for one Telnyx recording (URLs expire in ~10
+// minutes, so retries must re-resolve instead of reusing an old one).
+async function freshDownloadUrl(
+  apiKey: string,
+  telnyxId: string,
+): Promise<{ url: string; ext: string } | null> {
+  const res = await fetch(`${TELNYX}/recordings/${telnyxId}`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (!res.ok) {
+    console.error(
+      `recordings-sync: retrieve recording HTTP ${res.status}`,
+    );
+    return null;
+  }
+  const data = await res.json().catch(() => ({}));
+  const urls = data?.data?.download_urls ?? {};
+  if (urls.mp3) return { url: urls.mp3, ext: "mp3" };
+  if (urls.wav) return { url: urls.wav, ext: "wav" };
+  return null;
+}
+
 // Transcribes audio bytes with Telnyx STT and returns plain text with
 // [mm:ss] segment timestamps when the model provides segments.
 async function transcribeAudio(
@@ -176,23 +291,44 @@ Deno.serve(async (req: Request) => {
       `recordings?id=eq.${recordingId}&user_id=eq.${userId}&select=*&limit=1`,
     );
     const row = rows[0];
-    if (!row?.recording_path) {
-      return json({ ok: false, error: "Recording audio not found" }, 404);
+    if (!row) {
+      return json({ ok: false, error: "Recording not found" }, 404);
     }
-    const audioRes = await fetch(
-      `${supabaseUrl}/storage/v1/object/recordings/${row.recording_path}`,
-      { headers: sbHeaders(serviceKey) },
-    );
-    if (!audioRes.ok) {
-      return json({ ok: false, error: "Could not load recording audio" }, 500);
-    }
-    const ext = String(row.recording_path).split(".").pop() ?? "mp3";
-    try {
-      const transcript = await transcribeAudio(
-        apiKey,
-        await audioRes.arrayBuffer(),
-        ext,
+    // Audio never saved (download_failed): re-resolve a fresh Telnyx
+    // URL and download now instead of dead-ending at 404.
+    let audioBytes: ArrayBuffer | null = null;
+    let ext = "mp3";
+    if (row.recording_path) {
+      ext = String(row.recording_path).split(".").pop() ?? "mp3";
+      const audioRes = await fetch(
+        `${supabaseUrl}/storage/v1/object/recordings/${row.recording_path}`,
+        { headers: sbHeaders(serviceKey) },
       );
+      if (audioRes.ok) audioBytes = await audioRes.arrayBuffer();
+    }
+    if (!audioBytes && row.telnyx_recording_id) {
+      const fresh = await freshDownloadUrl(apiKey, row.telnyx_recording_id);
+      if (fresh) {
+        ext = fresh.ext;
+        audioBytes = await storeRecordingAudio(
+          supabaseUrl,
+          serviceKey,
+          apiKey,
+          userId,
+          recordingId,
+          fresh.url,
+          fresh.ext,
+        );
+      }
+    }
+    if (!audioBytes) {
+      return json(
+        { ok: false, error: "Recording audio could not be downloaded" },
+        502,
+      );
+    }
+    try {
+      const transcript = await transcribeAudio(apiKey, audioBytes, ext);
       await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${recordingId}`, {
         transcript: transcript || null,
         transcript_status: transcript ? "done" : "failed",
@@ -257,10 +393,12 @@ Deno.serve(async (req: Request) => {
   const existing = await sbGet(
     supabaseUrl,
     serviceKey,
-    `recordings?user_id=eq.${userId}&select=telnyx_recording_id`,
+    `recordings?user_id=eq.${userId}&select=id,telnyx_recording_id,status,recording_path`,
   );
-  const knownIds = new Set(
-    existing.map((r: any) => r.telnyx_recording_id).filter(Boolean),
+  const knownByTelnyxId = new Map<string, any>(
+    existing
+      .filter((r: any) => r.telnyx_recording_id)
+      .map((r: any) => [r.telnyx_recording_id, r]),
   );
   const voicemails = await sbGet(
     supabaseUrl,
@@ -273,10 +411,57 @@ Deno.serve(async (req: Request) => {
 
   let imported = 0;
   let transcribed = 0;
+  let retried = 0;
+  const seenTelnyxIds = new Set<string>();
   for (const rec of telnyxRecordings) {
-    if (imported >= MAX_IMPORT_PER_SYNC) break;
+    if (imported + retried >= MAX_IMPORT_PER_SYNC) break;
     const telnyxId = String(rec?.id ?? "");
-    if (!telnyxId || knownIds.has(telnyxId)) continue;
+    if (!telnyxId) continue;
+    seenTelnyxIds.add(telnyxId);
+    const known = knownByTelnyxId.get(telnyxId);
+    if (known?.status === "ready" && known?.recording_path) continue;
+    if (known) {
+      // Retry rows whose audio never saved (download_failed /
+      // downloading) with the fresh URL from this list response.
+      const retryUrl = rec?.download_urls?.mp3 ?? rec?.download_urls?.wav ??
+        "";
+      if (!retryUrl) continue;
+      const retryExt = rec?.download_urls?.mp3 ? "mp3" : "wav";
+      retried++;
+      const bytes = await storeRecordingAudio(
+        supabaseUrl,
+        serviceKey,
+        apiKey,
+        userId,
+        known.id,
+        retryUrl,
+        retryExt,
+      );
+      if (bytes && wantTranscribe) {
+        try {
+          const transcript = await transcribeAudio(apiKey, bytes, retryExt);
+          await sbPatch(
+            supabaseUrl,
+            serviceKey,
+            `recordings?id=eq.${known.id}`,
+            {
+              transcript: transcript || null,
+              transcript_status: transcript ? "done" : "failed",
+            },
+          );
+          if (transcript) transcribed++;
+        } catch (e) {
+          console.error(`recordings-sync: transcribe failed ${String(e)}`);
+          await sbPatch(
+            supabaseUrl,
+            serviceKey,
+            `recordings?id=eq.${known.id}`,
+            { transcript_status: "failed" },
+          );
+        }
+      }
+      continue;
+    }
     const from = String(rec?.from ?? "");
     const to = String(rec?.to ?? "");
     const direction = ownNumbers.has(to)
@@ -324,49 +509,16 @@ Deno.serve(async (req: Request) => {
     imported++;
 
     // Copy audio into Supabase Storage before the Telnyx URL expires.
-    let audioBytes: ArrayBuffer | null = null;
-    try {
-      const audioRes = await fetch(downloadUrl, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-      if (audioRes.ok) audioBytes = await audioRes.arrayBuffer();
-    } catch (e) {
-      console.error(`recordings-sync: download failed ${String(e)}`);
-    }
-    if (!audioBytes) {
-      await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${rowId}`, {
-        status: "download_failed",
-        transcript_status: "failed",
-      });
-      continue;
-    }
-    const path = `${userId}/${rowId}.${ext}`;
-    const uploadRes = await fetch(
-      `${supabaseUrl}/storage/v1/object/recordings/${path}`,
-      {
-        method: "POST",
-        headers: {
-          ...sbHeaders(serviceKey),
-          "Content-Type": ext === "wav" ? "audio/wav" : "audio/mpeg",
-          "x-upsert": "true",
-        },
-        body: audioBytes,
-      },
+    const audioBytes = await storeRecordingAudio(
+      supabaseUrl,
+      serviceKey,
+      apiKey,
+      userId,
+      rowId,
+      downloadUrl,
+      ext,
     );
-    if (!uploadRes.ok) {
-      console.error(
-        `recordings-sync: upload failed ${uploadRes.status} ${await uploadRes.text().catch(() => "")}`,
-      );
-      await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${rowId}`, {
-        status: "download_failed",
-        transcript_status: "failed",
-      });
-      continue;
-    }
-    await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${rowId}`, {
-      recording_path: path,
-      status: "ready",
-    });
+    if (!audioBytes) continue;
 
     if (wantTranscribe) {
       try {
@@ -385,5 +537,41 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  return json({ ok: true, imported, transcribed });
+  // Failed rows older than the 50-recording list window: re-resolve
+  // each by id so Refresh still recovers them.
+  for (const row of existing) {
+    if (imported + retried >= MAX_IMPORT_PER_SYNC) break;
+    if (!row.telnyx_recording_id) continue;
+    if (row.status === "ready" && row.recording_path) continue;
+    if (seenTelnyxIds.has(row.telnyx_recording_id)) continue;
+    const fresh = await freshDownloadUrl(apiKey, row.telnyx_recording_id);
+    if (!fresh) continue;
+    retried++;
+    const bytes = await storeRecordingAudio(
+      supabaseUrl,
+      serviceKey,
+      apiKey,
+      userId,
+      row.id,
+      fresh.url,
+      fresh.ext,
+    );
+    if (bytes && wantTranscribe) {
+      try {
+        const transcript = await transcribeAudio(apiKey, bytes, fresh.ext);
+        await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${row.id}`, {
+          transcript: transcript || null,
+          transcript_status: transcript ? "done" : "failed",
+        });
+        if (transcript) transcribed++;
+      } catch (e) {
+        console.error(`recordings-sync: transcribe failed ${String(e)}`);
+        await sbPatch(supabaseUrl, serviceKey, `recordings?id=eq.${row.id}`, {
+          transcript_status: "failed",
+        });
+      }
+    }
+  }
+
+  return json({ ok: true, imported, retried, transcribed });
 });

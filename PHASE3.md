@@ -272,6 +272,11 @@ the same `TELNYX_API_KEY` - no new account or key. The Recordings
 page plays audio, shows the transcript with [mm:ss] timestamps,
 searches transcripts, and can retry a failed transcript or delete a
 recording. AI summaries are not connected yet and the page says so.
+Note: Telnyx `download_urls` are presigned S3 links - the function
+must fetch them **without** an Authorization header (S3 rejects
+presigned URL + auth header); Bearer is only a fallback. Rows stuck
+at `download_failed` are retried automatically on the next sync /
+Recordings refresh, and tapping Transcribe re-downloads first.
 
 **Consent:** when recording is on, tell the other person at the start
 of the call: "This call may be recorded for quality and training."
