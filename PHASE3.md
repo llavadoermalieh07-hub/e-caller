@@ -74,14 +74,59 @@ short-lived Telnyx JWT server-side (the app already supports
    the incoming call screen should appear; test Answer and Decline.
 5. Add a contact, refresh the page: the contact is still there.
 
-## SMS (after voice works)
+## SMS (outbound + inbound)
 
-SMS sending needs a backend because the Telnyx API key must never be in
-the app. Next build step: a Supabase Edge Function named `send-sms` that
-holds the Telnyx API key as a Supabase secret and sends via the Telnyx
-Messaging API using your messaging profile. The app already calls it;
-it activates when built with `--dart-define=TELNYX_SMS_BACKEND_READY=true`.
-Until then, messages are saved as `not_sent` and the app says so.
+SMS needs a backend because the Telnyx API key must never be in the app.
+Two Supabase Edge Functions are ready in this repo:
+
+- `supabase/functions/send-sms/index.ts` — outbound. The app calls it;
+  no dart-define flag is needed anymore.
+- `supabase/functions/sms-webhook/index.ts` — inbound. Telnyx posts
+  received SMS here and they land in Callbox.
+
+Your real number is **+1 214-807-4898** (`+12148074898`).
+
+### Deploy steps (Supabase dashboard, free)
+
+1. Supabase Dashboard → **Edge Functions** → **Deploy a new function**
+   → name it exactly `send-sms` → paste the whole
+   `supabase/functions/send-sms/index.ts` → **Deploy**.
+   Leave **Verify JWT ON** for this one.
+2. Deploy a second function named exactly `sms-webhook` → paste
+   `supabase/functions/sms-webhook/index.ts` → **Deploy**.
+   Turn **Verify JWT OFF** for this one (Telnyx has no Supabase login).
+3. Edge Functions → **Secrets** → add:
+   - `TELNYX_API_KEY` — from Telnyx portal → API Keys. Type it only
+     here; never send it in chat or screenshot it.
+   - `TELNYX_MESSAGING_PROFILE_ID` — from Telnyx portal → Messaging →
+     Messaging Profiles → your profile (the ID shown on its page).
+   - `TELNYX_PUBLIC_KEY` — Telnyx portal → API Keys → Public Key.
+     This lets the webhook verify Telnyx really sent each SMS.
+4. Telnyx portal → Messaging → Messaging Profiles → open your profile:
+   - Set **Webhook URL** to
+     `https://zgylucxrtlibehptxrzi.supabase.co/functions/v1/sms-webhook`
+   - Save.
+5. Telnyx portal → Numbers → **+1-214-807-4898** → Messaging Profile →
+   choose your profile → Save. (Voice Connection stays E-Caller2.)
+6. So inbound SMS finds your account: in the app, Telnyx Setup caller
+   number must be `+12148074898`, and that number should also be saved
+   in Supabase `telnyx_settings.caller_number` for your user. If it is
+   missing, add the secret `SMS_OWNER_USER_ID` with your user id from
+   Supabase → Authentication → Users.
+
+### Test SMS
+
+1. Run the app normally: `..\flutter\bin\flutter run -d chrome`
+2. Log in (SMS needs a real account, not Guest), open Callbox/Contacts,
+   send an SMS to your own mobile with country code. It should say
+   "SMS sent" and arrive from +1 214-807-4898.
+3. Reply to that SMS from your phone, then refresh the app: the reply
+   should appear in Callbox as an incoming message.
+4. If sending fails, the message saves as `not_sent`; check Supabase →
+   Edge Functions → `send-sms` → Logs for the exact Telnyx error.
+
+SMS cost: a fraction of a cent per US message from the Telnyx balance;
+international SMS costs more per message.
 
 ## Costs to remember
 

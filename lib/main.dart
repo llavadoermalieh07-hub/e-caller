@@ -741,9 +741,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
 ///   --dart-define (see PHASE3.md). In production a Supabase Edge Function
 ///   will mint the JWT server-side so no long-lived secret ships in the app.
 /// - SMS: sending goes through a Supabase Edge Function named `send-sms`
-///   that holds the Telnyx API key server-side. Until that function is
-///   deployed and TELNYX_SMS_BACKEND_READY=true is defined, SMS is saved to
-///   the database as "not_sent" and the user is told plainly.
+///   that holds the Telnyx API key server-side (see
+///   supabase/functions/send-sms and PHASE3.md). If the function is not
+///   deployed yet the call fails and SMS is saved as "not_sent" honestly.
 /// ---------------------------------------------------------------------------
 const String kTelnyxSipUser = String.fromEnvironment('TELNYX_SIP_USER');
 const String kTelnyxSipPassword =
@@ -751,8 +751,10 @@ const String kTelnyxSipPassword =
 const String kTelnyxToken = String.fromEnvironment('TELNYX_TOKEN');
 const String kTelnyxCallerNumber =
     String.fromEnvironment('TELNYX_CALLER_NUMBER');
+// The send-sms Edge Function is the SMS backend; no dart-define needed.
+// Override with --dart-define=TELNYX_SMS_BACKEND_READY=false to disable.
 const bool kTelnyxSmsBackendReady =
-    bool.fromEnvironment('TELNYX_SMS_BACKEND_READY');
+    bool.fromEnvironment('TELNYX_SMS_BACKEND_READY', defaultValue: true);
 
 const String kTelnyxNotConfiguredMessage =
     'Calling is not set up yet. Buy a US number in Telnyx, create a SIP '
