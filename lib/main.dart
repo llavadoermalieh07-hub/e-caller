@@ -3300,9 +3300,11 @@ class _EcallerHomeState extends State<EcallerHome> {
   }) async {
     final cleanText = text.trim();
     if (cleanText.isEmpty || to.trim().isEmpty) return;
-    final from = _calling.callerNumber.isNotEmpty
+    final from = _calling.callerNumber.startsWith('+')
         ? _calling.callerNumber
-        : _callFrom;
+        : _callFrom.startsWith('+')
+            ? _callFrom
+            : _calling.callerNumber;
     final sent = await _messaging.sendSms(
       to: to.trim(),
       from: from,
