@@ -1232,6 +1232,17 @@ class _EcallerHomeState extends State<EcallerHome> {
   final List<Map<String, String>> _chatMessages = [];
   final TextEditingController _replyController = TextEditingController();
   final TextEditingController _smsNumberController = TextEditingController();
+  // Number whose SMS conversation is open in Callbox; null = message list.
+  String? _openConversationNumber;
+  final TextEditingController _conversationReplyController =
+      TextEditingController();
+  // New-inbound-SMS notifications: ids already seen, and unread id -> sender.
+  // The first successful load is the baseline, so old messages never notify.
+  Timer? _smsPollTimer;
+  bool _smsBaselineLoaded = false;
+  final Set<String> _seenIncomingIds = {};
+  final Map<String, String> _unreadIncoming = {};
+  int get _unreadSmsCount => _unreadIncoming.length;
   final CallingService _calling = TelnyxCallingService();
   final MessagingService _messaging = SupabaseMessagingService();
   StreamSubscription<CallEvent>? _callSub;
@@ -1380,11 +1391,90 @@ class _EcallerHomeState extends State<EcallerHome> {
     super.initState();
     _callSub = _calling.events.listen(_onCallEvent);
     _loadPhase3Data();
+    // While the app is open, check for new inbound SMS every 30 seconds.
+    _smsPollTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _pollNewSms(),
+    );
   }
 
   User? get _user => supabase.auth.currentUser;
 
-  Future<void> _loadPhase3Data() async {
+  // Replaces the message list from database rows and notifies about any
+  // incoming SMS not seen before (toast + unread badge), except on the
+  // first load, which only sets the baseline.
+  void _applyMessages(List<dynamic> rows) {
+    final loaded = <Map<String, String>>[
+      for (final row in rows)
+        {
+          'id': '${row['id'] ?? ''}',
+          'body': '${row['body'] ?? ''}',
+          'to': '${row['to_number'] ?? ''}',
+          'from': '${row['from_number'] ?? ''}',
+          'direction': '${row['direction'] ?? 'outgoing'}',
+          'status': '${row['status'] ?? 'sent'}',
+        },
+    ];
+    // Keep a just-sent local entry until its database row shows up.
+    final localOnly = _chatMessages.where(
+      (message) =>
+          (message['id'] ?? '').isEmpty &&
+          !loaded.any(
+            (row) =>
+                row['direction'] == message['direction'] &&
+                row['to'] == message['to'] &&
+                row['body'] == message['body'],
+          ),
+    );
+    final newIncoming = <Map<String, String>>[];
+    for (final message in loaded) {
+      if (message['direction'] != 'incoming') continue;
+      final id = message['id'] ?? '';
+      if (id.isEmpty || _seenIncomingIds.contains(id)) continue;
+      _seenIncomingIds.add(id);
+      if (!_smsBaselineLoaded) continue;
+      // Already looking at this conversation: it is read, no badge/toast.
+      if (_selectedIndex == 1 &&
+          _openConversationNumber == (message['from'] ?? '').trim()) {
+        continue;
+      }
+      _unreadIncoming[id] = (message['from'] ?? '').trim();
+      newIncoming.add(message);
+    }
+    _smsBaselineLoaded = true;
+    if (!mounted) return;
+    setState(() {
+      _chatMessages
+        ..clear()
+        ..addAll([...localOnly, ...loaded]);
+    });
+    if (newIncoming.isNotEmpty && _notifications) {
+      final latest = newIncoming.first['from'];
+      _toast(
+        newIncoming.length == 1
+            ? 'New SMS from $latest'
+            : '${newIncoming.length} new SMS, latest from $latest',
+      );
+    }
+  }
+
+  Future<void> _pollNewSms() async {
+    final user = _user;
+    if (user == null) return; // Guest preview has no real SMS.
+    try {
+      final messages = await supabase
+          .from('messages')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(100);
+      if (mounted) _applyMessages(messages);
+    } catch (_) {
+      // Offline or schema not ready; next poll tries again.
+    }
+  }
+
+  Future<void> _loadPhase3Data({bool refreshOnly = false}) async {
     final user = _user;
     if (user == null) return; // Guest preview stays local-only.
     try {
@@ -1461,18 +1551,6 @@ class _EcallerHomeState extends State<EcallerHome> {
                 recorded: row['recording_url'] != null,
               ),
           ]);
-        _chatMessages
-          ..clear()
-          ..addAll([
-            for (final row in messages)
-              {
-                'body': '${row['body'] ?? ''}',
-                'to': '${row['to_number'] ?? ''}',
-                'from': '${row['from_number'] ?? ''}',
-                'direction': '${row['direction'] ?? 'outgoing'}',
-                'status': '${row['status'] ?? 'sent'}',
-              },
-          ]);
         _numbers
           ..clear()
           ..addAll([
@@ -1495,7 +1573,10 @@ class _EcallerHomeState extends State<EcallerHome> {
               '${ivr['after_hours'] ?? _ivrRouting['After hours']}';
         }
       });
-      if (telnyx != null) {
+      _applyMessages(messages);
+      // A Callbox refresh must not touch the live Telnyx connection:
+      // updateConfig disconnects, and the SIP password is memory-only.
+      if (telnyx != null && !refreshOnly) {
         _calling.updateConfig(
           callerNumber: '${telnyx['caller_number'] ?? ''}',
           sipUser: '${telnyx['sip_username'] ?? ''}',
@@ -1505,7 +1586,7 @@ class _EcallerHomeState extends State<EcallerHome> {
           setState(() => _callFrom = caller);
         }
       }
-      if (_calling.isConfigured) {
+      if (_calling.isConfigured && !refreshOnly) {
         await _calling.connect();
       }
     } catch (_) {
@@ -1670,8 +1751,10 @@ class _EcallerHomeState extends State<EcallerHome> {
     _callboxSearchController.dispose();
     _voicemailTimer?.cancel();
     _callTimer?.cancel();
+    _smsPollTimer?.cancel();
     _replyController.dispose();
     _smsNumberController.dispose();
+    _conversationReplyController.dispose();
     _callSub?.cancel();
     _calling.dispose();
     super.dispose();
@@ -1687,6 +1770,9 @@ class _EcallerHomeState extends State<EcallerHome> {
   void _selectPage(int index) {
     if (index != _selectedIndex) _pageHistory.add(_selectedIndex);
     setState(() => _selectedIndex = index);
+    // Opening Callbox reloads SMS/calls from Supabase, so a text that
+    // just arrived shows without refreshing the whole browser page.
+    if (index == 1) _loadPhase3Data(refreshOnly: true);
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       _scaffoldKey.currentState?.closeDrawer();
     }
@@ -1867,9 +1953,14 @@ class _EcallerHomeState extends State<EcallerHome> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(13),
                       ),
-                      leading: Icon(
-                        item.icon,
-                        color: selected ? Colors.white : Colors.white70,
+                      leading: Badge(
+                        isLabelVisible: index == 1 && _unreadSmsCount > 0,
+                        label: Text('$_unreadSmsCount'),
+                        backgroundColor: kEcallerPink,
+                        child: Icon(
+                          item.icon,
+                          color: selected ? Colors.white : Colors.white70,
+                        ),
                       ),
                       title: Text(
                         item.title,
@@ -2311,7 +2402,154 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
+  // The other party of an SMS: sender for incoming, recipient for outgoing.
+  String _conversationNumberOf(Map<String, String> message) =>
+      (message['direction'] == 'incoming'
+              ? message['from'] ?? ''
+              : message['to'] ?? '')
+          .trim();
+
+  Widget _conversationPage(String number) {
+    // _chatMessages is newest first; a conversation reads oldest first.
+    final thread = _chatMessages
+        .where((message) => _conversationNumberOf(message) == number)
+        .toList()
+        .reversed
+        .toList();
+    return _pageShell(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: () =>
+                    setState(() => _openConversationNumber = null),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Back to Callbox'),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Refresh',
+                onPressed: () async {
+                  await _loadPhase3Data(refreshOnly: true);
+                  if (mounted) _toast('Callbox refreshed.');
+                },
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            number,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
+          ),
+          const Text(
+            'SMS conversation',
+            style: TextStyle(color: Colors.black54),
+          ),
+          const SizedBox(height: 16),
+          if (thread.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No messages with this number yet.'),
+              ),
+            ),
+          ...thread.map((message) {
+            final incoming = message['direction'] == 'incoming';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Align(
+                alignment: incoming
+                    ? Alignment.centerLeft
+                    : Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: incoming
+                          ? const Color(0xFFF3EAFF)
+                          : kEcallerPurple,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${message['body']}',
+                          style: TextStyle(
+                            color: incoming ? Colors.black87 : Colors.white,
+                          ),
+                        ),
+                        if (message['status'] == 'not_sent') ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Not sent yet — SMS is not set up.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: incoming
+                                  ? Colors.black54
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Write message',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _conversationReplyController,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText: 'Write message',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final text = _conversationReplyController.text.trim();
+                      if (text.isEmpty) {
+                        _toast('Write your message first.');
+                        return;
+                      }
+                      _conversationReplyController.clear();
+                      await _sendSms(to: number, text: text);
+                    },
+                    icon: const Icon(Icons.send),
+                    label: const Text('Send'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _callboxPage() {
+    final openNumber = _openConversationNumber;
+    if (openNumber != null) return _conversationPage(openNumber);
     final callboxQuery = _callboxSearchController.text.toLowerCase();
     final visibleCalls = _calls
         .where(
@@ -2332,13 +2570,28 @@ class _EcallerHomeState extends State<EcallerHome> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            controller: _callboxSearchController,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              hintText: 'Search calls, SMS and voicemail',
-              prefixIcon: Icon(Icons.search),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _callboxSearchController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: 'Search calls, SMS and voicemail',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              FilledButton.icon(
+                onPressed: () async {
+                  await _loadPhase3Data(refreshOnly: true);
+                  if (mounted) _toast('Callbox refreshed.');
+                },
+                icon: const Icon(Icons.refresh),
+                label: const Text('Refresh'),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           Card(
@@ -2430,6 +2683,20 @@ class _EcallerHomeState extends State<EcallerHome> {
                         ? '${message['body']}\nNot sent yet — SMS is not set up.'
                         : '${message['body']}',
                   ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    final number = _conversationNumberOf(message);
+                    if (number.isEmpty) {
+                      _toast('No number on this message.');
+                      return;
+                    }
+                    setState(() {
+                      _openConversationNumber = number;
+                      _unreadIncoming.removeWhere(
+                        (_, sender) => sender == number,
+                      );
+                    });
+                  },
                 ),
               ),
             ),
@@ -3348,13 +3615,19 @@ class _EcallerHomeState extends State<EcallerHome> {
       text: cleanText,
     );
     final entry = {
+      'id': '',
       'body': cleanText,
       'to': to.trim(),
       'from': from,
       'direction': 'outgoing',
       'status': sent ? 'sent' : 'not_sent',
     };
-    if (mounted) setState(() => _chatMessages.insert(0, entry));
+    if (mounted) {
+      setState(() {
+        _chatMessages.insert(0, entry);
+        _unreadIncoming.removeWhere((_, sender) => sender == to.trim());
+      });
+    }
     final user = _user;
     if (user != null) {
       try {
@@ -4439,15 +4712,26 @@ class _EcallerHomeState extends State<EcallerHome> {
                 ),
               IconButton(
                 tooltip: 'Notifications',
-                onPressed: () => _toast(
-                  _notifications
-                      ? 'No new notifications.'
-                      : 'Notifications are off. Turn them on in Settings.',
-                ),
-                icon: Icon(
-                  _notifications
-                      ? Icons.notifications_outlined
-                      : Icons.notifications_off_outlined,
+                onPressed: () {
+                  if (_unreadSmsCount > 0) {
+                    _selectPage(1);
+                  } else {
+                    _toast(
+                      _notifications
+                          ? 'No new notifications.'
+                          : 'Notifications are off. Turn them on in Settings.',
+                    );
+                  }
+                },
+                icon: Badge(
+                  isLabelVisible: _unreadSmsCount > 0,
+                  label: Text('$_unreadSmsCount'),
+                  backgroundColor: kEcallerPink,
+                  child: Icon(
+                    _notifications
+                        ? Icons.notifications_outlined
+                        : Icons.notifications_off_outlined,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -4545,24 +4829,29 @@ class _EcallerHomeState extends State<EcallerHome> {
                     }
                     _selectPage([0, 1, 2, 7][index]);
                   },
-                  destinations: const [
-                    NavigationDestination(
+                  destinations: [
+                    const NavigationDestination(
                       icon: Icon(Icons.dashboard_outlined),
                       label: 'Home',
                     ),
                     NavigationDestination(
-                      icon: Icon(Icons.inbox_outlined),
+                      icon: Badge(
+                        isLabelVisible: _unreadSmsCount > 0,
+                        label: Text('$_unreadSmsCount'),
+                        backgroundColor: kEcallerPink,
+                        child: const Icon(Icons.inbox_outlined),
+                      ),
                       label: 'Callbox',
                     ),
-                    NavigationDestination(
+                    const NavigationDestination(
                       icon: Icon(Icons.dialpad_outlined),
                       label: 'Dialer',
                     ),
-                    NavigationDestination(
+                    const NavigationDestination(
                       icon: Icon(Icons.receipt_long_outlined),
                       label: 'Billing',
                     ),
-                    NavigationDestination(
+                    const NavigationDestination(
                       icon: Icon(Icons.more_horiz),
                       label: 'More',
                     ),
