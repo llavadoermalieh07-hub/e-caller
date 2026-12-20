@@ -1541,7 +1541,7 @@ class _EcallerHomeState extends State<EcallerHome> {
         _toast(event.message.isEmpty ? 'Call failed.' : event.message);
         _finishCall(remoteEnded: true);
       case CallPhase.idle:
-        break;
+        if (event.message.isNotEmpty) _toast(event.message);
     }
   }
 
