@@ -2823,31 +2823,49 @@ class _EcallerHomeState extends State<EcallerHome> {
       ),
     );
     if (saved == true) {
+      // Store the caller number in plain +digits form (no spaces or
+      // dashes) so the inbound-SMS webhook's exact match finds it.
+      final callerNumber = caller.text.replaceAll(RegExp(r'[\s\-()]'), '');
       _calling.updateConfig(
         sipUser: user.text,
         sipPassword: password.text,
-        callerNumber: caller.text,
+        callerNumber: callerNumber,
       );
       // Save only the non-secret parts so a refresh keeps the right
       // username/caller number (and inbound SMS can find this account).
-      // The SIP password is never saved anywhere.
+      // The SIP password is never saved anywhere. The save result is
+      // shown to the user: a silent failure here leaves inbound SMS
+      // with "no owner found" and no clue why.
+      var saveNote = '';
       final account = _user;
-      if (account != null &&
-          user.text.trim().isNotEmpty &&
-          caller.text.trim().isNotEmpty) {
+      if (account == null) {
+        saveNote =
+            'Caller number NOT saved: not signed in (Guest). '
+            'Log in, then Save & Connect again. ';
+      } else if (user.text.trim().isEmpty || callerNumber.isEmpty) {
+        saveNote = 'Caller number NOT saved: a field is empty. ';
+      } else {
         try {
-          await supabase.from('telnyx_settings').upsert({
-            'user_id': account.id,
-            'caller_number': caller.text.trim(),
-            'sip_username': user.text.trim(),
-            'enabled': true,
-          });
-        } catch (_) {
-          // Schema not updated yet; setup still works for this session.
+          final row = await supabase
+              .from('telnyx_settings')
+              .upsert({
+                'user_id': account.id,
+                'caller_number': callerNumber,
+                'sip_username': user.text.trim(),
+                'enabled': true,
+              })
+              .select('caller_number')
+              .maybeSingle();
+          saveNote = row?['caller_number'] == callerNumber
+              ? 'Caller number saved: $callerNumber. '
+              : 'Caller number NOT saved: database kept '
+                    '${row?['caller_number']}. ';
+        } catch (e) {
+          saveNote = 'Caller number NOT saved: $e ';
         }
       }
-      if (caller.text.trim().isNotEmpty) {
-        _callFrom = caller.text.trim();
+      if (callerNumber.isNotEmpty) {
+        _callFrom = callerNumber;
       }
       if (!mounted) {
         user.dispose();
@@ -2858,9 +2876,11 @@ class _EcallerHomeState extends State<EcallerHome> {
       setState(() {});
       if (_calling.isConfigured) {
         await _calling.connect();
-        _toast('Connecting to Telnyx... then try Call again.');
+        _toast('${saveNote}Connecting to Telnyx... then try Call again.');
       } else {
-        _toast('Fill in SIP username, password, and caller number.');
+        _toast(
+          '${saveNote}Fill in SIP username, password, and caller number.',
+        );
       }
     }
     user.dispose();
