@@ -1221,6 +1221,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   String _historyFilter = 'All';
   final List<Map<String, String>> _chatMessages = [];
   final TextEditingController _replyController = TextEditingController();
+  final TextEditingController _smsNumberController = TextEditingController();
   final CallingService _calling = TelnyxCallingService();
   final MessagingService _messaging = SupabaseMessagingService();
   StreamSubscription<CallEvent>? _callSub;
@@ -1660,6 +1661,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     _voicemailTimer?.cancel();
     _callTimer?.cancel();
     _replyController.dispose();
+    _smsNumberController.dispose();
     _callSub?.cancel();
     _calling.dispose();
     super.dispose();
@@ -2332,35 +2334,62 @@ class _EcallerHomeState extends State<EcallerHome> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _replyController,
-                      decoration: const InputDecoration(
-                        hintText:
-                            'Write a reply... (number first, e.g. +1...: hello)',
-                      ),
+                  const Text(
+                    'Number:',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  FilledButton(
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _smsNumberController,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      hintText: '+852... (with country code)',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Write message',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _replyController,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText: 'Write message',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
                     onPressed: () async {
-                      final raw = _replyController.text.trim();
-                      final split = raw.indexOf(':');
-                      if (split <= 0) {
+                      final to = _smsNumberController.text.trim();
+                      final text = _replyController.text.trim();
+                      if (to.isEmpty) {
                         _toast(
-                          'Type the number, a colon, then your message. '
-                          'Example: +14155550123: Hello!',
+                          'Type the number first, with country code. '
+                          'Example: +85291234567',
                         );
                         return;
                       }
-                      final to = raw.substring(0, split).trim();
-                      final text = raw.substring(split + 1).trim();
+                      if (text.isEmpty) {
+                        _toast('Write your message first.');
+                        return;
+                      }
                       _replyController.clear();
                       await _sendSms(to: to, text: text);
                     },
-                    child: const Text('Send'),
+                    icon: const Icon(Icons.send),
+                    label: const Text('Send'),
                   ),
                 ],
               ),
