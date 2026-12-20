@@ -208,3 +208,53 @@ alter table public.virtual_numbers add column if not exists monthly_cost numeric
 create unique index if not exists virtual_numbers_user_phone_key
   on public.virtual_numbers (user_id, phone_number)
   where phone_number is not null;
+
+-- Call recordings (Telnyx native trunking recording: inbound per number,
+-- outbound per outbound voice profile). The recordings-sync Edge
+-- Function lists recordings via the Telnyx API, copies audio into the
+-- private "recordings" Storage bucket at <user_id>/<recording_id>.<ext>
+-- (Telnyx download URLs expire), and transcribes with Telnyx STT using
+-- the same TELNYX_API_KEY. One row per Telnyx recording.
+create table if not exists public.recordings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  telnyx_recording_id text,
+  call_session_id text,
+  direction text check (direction in ('incoming', 'outgoing')),
+  from_number text,
+  to_number text,
+  recording_path text,
+  duration_seconds integer,
+  transcript text,
+  transcript_status text not null default 'pending',
+  status text not null default 'ready',
+  recorded_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists recordings_telnyx_id_key
+  on public.recordings (telnyx_recording_id)
+  where telnyx_recording_id is not null;
+
+alter table public.recordings enable row level security;
+drop policy if exists "recordings owner all" on public.recordings;
+create policy "recordings owner all" on public.recordings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+insert into storage.buckets (id, name, public)
+values ('recordings', 'recordings', false)
+on conflict (id) do nothing;
+
+drop policy if exists "recordings audio owner read" on storage.objects;
+create policy "recordings audio owner read" on storage.objects
+  for select using (
+    bucket_id = 'recordings'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "recordings audio owner delete" on storage.objects;
+create policy "recordings audio owner delete" on storage.objects
+  for delete using (
+    bucket_id = 'recordings'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );

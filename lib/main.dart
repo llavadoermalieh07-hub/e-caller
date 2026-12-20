@@ -1294,6 +1294,20 @@ class _EcallerHomeState extends State<EcallerHome> {
   StreamSubscription<PlayerState>? _voicemailStateSub;
   StreamSubscription<Duration>? _voicemailPositionSub;
   StreamSubscription<Duration?>? _voicemailDurationSub;
+  // Real call recordings: Telnyx native recording -> recordings-sync
+  // Edge Function -> public.recordings + private bucket "recordings",
+  // transcript from Telnyx Speech-to-Text.
+  final List<Map<String, String>> _recordings = [];
+  bool _syncingRecordings = false;
+  final AudioPlayer _recordingPlayer = AudioPlayer();
+  String? _playingRecordingId;
+  String? _loadingRecordingId;
+  bool _recordingIsPlaying = false;
+  Duration _recordingPosition = Duration.zero;
+  Duration? _recordingDuration;
+  StreamSubscription<PlayerState>? _recordingStateSub;
+  StreamSubscription<Duration>? _recordingPositionSub;
+  StreamSubscription<Duration?>? _recordingDurationSub;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
@@ -1450,6 +1464,22 @@ class _EcallerHomeState extends State<EcallerHome> {
     });
     _voicemailDurationSub = _voicemailPlayer.durationStream.listen((dur) {
       if (mounted) setState(() => _voicemailDuration = dur);
+    });
+    _recordingStateSub = _recordingPlayer.playerStateStream.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _recordingIsPlaying = state.playing;
+        if (state.processingState == ProcessingState.completed) {
+          _playingRecordingId = null;
+          _recordingPosition = Duration.zero;
+        }
+      });
+    });
+    _recordingPositionSub = _recordingPlayer.positionStream.listen((pos) {
+      if (mounted) setState(() => _recordingPosition = pos);
+    });
+    _recordingDurationSub = _recordingPlayer.durationStream.listen((dur) {
+      if (mounted) setState(() => _recordingDuration = dur);
     });
   }
 
@@ -1686,6 +1716,193 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
 
+  // --- Real call recordings ---
+  Future<void> _pollRecordings() async {
+    final user = _user;
+    if (user == null) return;
+    try {
+      final rows = await supabase
+          .from('recordings')
+          .select()
+          .eq('user_id', user.id)
+          .order('recorded_at', ascending: false)
+          .limit(100);
+      if (!mounted) return;
+      setState(() {
+        _recordings
+          ..clear()
+          ..addAll([
+            for (final row in rows)
+              {
+                'id': '${row['id'] ?? ''}',
+                'direction': '${row['direction'] ?? ''}',
+                'from': '${row['from_number'] ?? ''}',
+                'to': '${row['to_number'] ?? ''}',
+                'recording_path': '${row['recording_path'] ?? ''}',
+                'duration': '${row['duration_seconds'] ?? ''}',
+                'transcript': '${row['transcript'] ?? ''}',
+                'transcript_status': '${row['transcript_status'] ?? ''}',
+                'status': '${row['status'] ?? ''}',
+                'recorded_at': '${row['recorded_at'] ?? row['created_at'] ?? ''}',
+              },
+          ]);
+      });
+    } catch (_) {
+      // Recordings table not created yet (schema.sql not re-run) or
+      // offline; Recordings page shows its empty state honestly.
+    }
+  }
+
+  // Asks the recordings-sync Edge Function to import new Telnyx
+  // recordings and transcribe them. Honest toast on failure (for
+  // example when the function is not deployed yet).
+  Future<void> _syncRecordings({bool quiet = false}) async {
+    if (_user == null || _syncingRecordings) return;
+    _syncingRecordings = true;
+    if (mounted) setState(() {});
+    try {
+      final res = await supabase.functions.invoke(
+        'recordings-sync',
+        body: {'action': 'sync', 'transcribe': _autoTranscribe},
+      );
+      final data = res.data;
+      await _pollRecordings();
+      if (!quiet && mounted) {
+        if (data is Map && data['ok'] == true) {
+          final imported = data['imported'] ?? 0;
+          _toast(
+            imported == 0
+                ? 'No new recordings in Telnyx yet.'
+                : '$imported new recording(s) saved.',
+          );
+        } else {
+          _toast(
+            'Recording sync failed: ${data is Map ? data['error'] : data}',
+          );
+        }
+      }
+    } on FunctionException catch (e) {
+      if (!quiet && mounted) {
+        final details = e.details;
+        _toast(
+          'Recording sync failed: '
+          '${details is Map ? details['error'] : details ?? 'Error ${e.status}'}',
+        );
+      }
+    } catch (e) {
+      if (!quiet && mounted) _toast('Recording sync failed: $e');
+    } finally {
+      _syncingRecordings = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _transcribeRecording(Map<String, String> rec) async {
+    final id = rec['id'] ?? '';
+    if (id.isEmpty || _syncingRecordings) return;
+    _syncingRecordings = true;
+    if (mounted) setState(() => rec['transcript_status'] = 'pending');
+    try {
+      final res = await supabase.functions.invoke(
+        'recordings-sync',
+        body: {'action': 'transcribe', 'recording_id': id},
+      );
+      final data = res.data;
+      await _pollRecordings();
+      if (mounted) {
+        _toast(
+          data is Map && data['transcript_status'] == 'done'
+              ? 'Transcript ready.'
+              : 'Transcription failed. Try again.',
+        );
+      }
+    } catch (e) {
+      if (mounted) _toast('Transcription failed: $e');
+      await _pollRecordings();
+    } finally {
+      _syncingRecordings = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _playRecording(Map<String, String> rec) async {
+    final id = rec['id'] ?? '';
+    if (_playingRecordingId == id && id.isNotEmpty) {
+      if (_recordingIsPlaying) {
+        await _recordingPlayer.pause();
+      } else {
+        await _recordingPlayer.play();
+      }
+      return;
+    }
+    setState(() => _loadingRecordingId = id);
+    try {
+      final path = rec['recording_path'] ?? '';
+      if (path.isEmpty) {
+        _toast('No audio saved for this recording yet.');
+        return;
+      }
+      final url = await supabase.storage
+          .from('recordings')
+          .createSignedUrl(path, 3600);
+      await _recordingPlayer.setUrl(url);
+      if (!mounted) return;
+      setState(() {
+        _playingRecordingId = id;
+        _recordingPosition = Duration.zero;
+      });
+      await _recordingPlayer.play();
+    } catch (e) {
+      _toast('Could not play this recording: $e');
+    } finally {
+      if (mounted) setState(() => _loadingRecordingId = null);
+    }
+  }
+
+  Future<void> _deleteRecording(Map<String, String> rec) async {
+    final other = rec['direction'] == 'incoming' ? rec['from'] : rec['to'];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete recording?'),
+        content: Text(
+          'Delete the recording of your call with $other, including '
+          'its transcript? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final id = rec['id'] ?? '';
+    if (_playingRecordingId == id) {
+      await _recordingPlayer.stop();
+      if (mounted) setState(() => _playingRecordingId = null);
+    }
+    setState(() => _recordings.removeWhere((r) => r['id'] == id));
+    try {
+      final path = rec['recording_path'] ?? '';
+      if (path.isNotEmpty) {
+        await supabase.storage.from('recordings').remove([path]);
+      }
+      if (id.isNotEmpty) {
+        await supabase.from('recordings').delete().eq('id', id);
+      }
+      _toast('Recording deleted.');
+    } catch (e) {
+      _toast('Recording removed here, but delete failed: $e');
+      _pollRecordings();
+    }
+  }
+
   // Picks up missed calls logged since the last check (for example
   // from another signed-in session) so the Callbox missed-call count
   // and badge stay current while the app is open.
@@ -1871,6 +2088,7 @@ class _EcallerHomeState extends State<EcallerHome> {
       });
       _applyMessages(messages);
       await _pollVoicemails();
+      await _pollRecordings();
       // A Callbox refresh must not touch the live Telnyx connection:
       // updateConfig disconnects, and the SIP password is memory-only.
       if (telnyx != null && !refreshOnly) {
@@ -2029,6 +2247,14 @@ class _EcallerHomeState extends State<EcallerHome> {
       durationSeconds: seconds,
       status: status,
     );
+    if (wasConnected && _autoRecord) {
+      Future.delayed(const Duration(seconds: 8), () {
+        if (mounted) _syncRecordings(quiet: true);
+      });
+      Future.delayed(const Duration(seconds: 25), () {
+        if (mounted) _syncRecordings(quiet: true);
+      });
+    }
     if (wasConnected) {
       _toast(
         cost > 0
@@ -2051,6 +2277,10 @@ class _EcallerHomeState extends State<EcallerHome> {
     _voicemailPositionSub?.cancel();
     _voicemailDurationSub?.cancel();
     _voicemailPlayer.dispose();
+    _recordingStateSub?.cancel();
+    _recordingPositionSub?.cancel();
+    _recordingDurationSub?.cancel();
+    _recordingPlayer.dispose();
     _callTimer?.cancel();
     _smsPollTimer?.cancel();
     _replyController.dispose();
@@ -2078,6 +2308,8 @@ class _EcallerHomeState extends State<EcallerHome> {
     // Opening Callbox reloads SMS/calls from Supabase, so a text that
     // just arrived shows without refreshing the whole browser page.
     if (index == 1) _loadPhase3Data(refreshOnly: true);
+    // Opening Recordings imports any new Telnyx recordings.
+    if (index == 5) _syncRecordings(quiet: true);
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       _scaffoldKey.currentState?.closeDrawer();
     }
@@ -2438,7 +2670,13 @@ class _EcallerHomeState extends State<EcallerHome> {
           children: [
             Chip(label: Text(call.type)),
             Chip(label: Text(call.duration)),
-            if (call.recorded) const Chip(label: Text('Recorded')),
+            if (call.recorded ||
+                _recordings.any(
+                  (r) =>
+                      (r['direction'] == 'incoming' ? r['from'] : r['to']) ==
+                      call.number,
+                ))
+              const Chip(label: Text('Recorded')),
             IconButton(
               tooltip: 'Call back',
               onPressed: () => _startCall(call.number),
@@ -3415,8 +3653,14 @@ class _EcallerHomeState extends State<EcallerHome> {
                                     ),
                                   ),
                                   OutlinedButton(
-                                    onPressed: () => setState(
-                                      () => _recordingCall = !_recordingCall,
+                                    onPressed: () => _toast(
+                                      _autoRecord
+                                          ? 'This call is being recorded. '
+                                                'Tell the other person: '
+                                                '"This call may be recorded."'
+                                          : 'Recording is off. Turn on '
+                                                'auto-record in Settings and '
+                                                'call recording in Telnyx.',
                                     ),
                                     child: Text(
                                       _recordingCall ? 'Recording' : 'Record',
@@ -3470,7 +3714,10 @@ class _EcallerHomeState extends State<EcallerHome> {
                   Text('Philippines: \$1.49/min'),
                   SizedBox(height: 8),
                   const Text(
-                    'A recording notice should play before real recorded calls.',
+                    'When recording is on, tell the other person at the '
+                    'start of the call: "This call may be recorded for '
+                    'quality and training." Some places require both '
+                    'sides to agree before recording.',
                   ),
                   const SizedBox(height: 12),
                   Text(
@@ -4508,6 +4755,13 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Widget _recordingsPage() {
+    final query = _transcriptSearchController.text.trim().toLowerCase();
+    final visible = _recordings.where((rec) {
+      if (query.isEmpty) return true;
+      final other = rec['direction'] == 'incoming' ? rec['from'] : rec['to'];
+      return (other ?? '').toLowerCase().contains(query) ||
+          (rec['transcript'] ?? '').toLowerCase().contains(query);
+    }).toList();
     return _pageShell(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4520,33 +4774,215 @@ class _EcallerHomeState extends State<EcallerHome> {
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
                 ),
               ),
+              IconButton(
+                tooltip: 'Sync recordings from Telnyx',
+                onPressed: _syncingRecordings
+                    ? null
+                    : () => _syncRecordings(),
+                icon: _syncingRecordings
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+              ),
               const Text('Auto-record'),
               Switch(
                 value: _autoRecord,
-                onChanged: (value) => setState(() => _autoRecord = value),
+                onChanged: (value) {
+                  setState(() => _autoRecord = value);
+                  _toast(
+                    value
+                        ? 'Auto-record on. Recording itself is switched '
+                              'on in Telnyx (number + outbound profile).'
+                        : 'Auto-record off in the app. To stop recording '
+                              'completely, also turn it off in Telnyx.',
+                  );
+                },
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Consent: when recording is on, tell the other person at '
+                'the start of the call: "This call may be recorded for '
+                'quality and training." Some places require both sides '
+                'to agree before recording.',
+              ),
+            ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _transcriptSearchController,
             onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(
-              hintText: 'Search transcripts',
+              hintText: 'Search transcripts or numbers',
               prefixIcon: Icon(Icons.search),
             ),
           ),
           const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Text(
-                _autoTranscribe && _aiSummaries
-                    ? 'No recordings yet.'
-                    : 'No recordings yet. ${_autoTranscribe ? '' : 'Auto-transcribe is off. '}${_aiSummaries ? '' : 'AI summaries are off.'}',
+          if (visible.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  _recordings.isEmpty
+                      ? 'No recordings yet. Turn on call recording in '
+                            'Telnyx (My Numbers for incoming, Outbound '
+                            'Voice Profile for outgoing), make a call, '
+                            'then tap refresh here. '
+                            '${_autoTranscribe ? '' : 'Auto-transcribe is off. '}'
+                            'AI summaries are not connected yet.'
+                      : 'No recordings match your search.',
+                ),
               ),
             ),
-          ),
+          ...visible.map((rec) {
+            final id = rec['id'] ?? '';
+            final incoming = rec['direction'] == 'incoming';
+            final other = incoming ? rec['from'] : rec['to'];
+            final seconds = int.tryParse(rec['duration'] ?? '') ?? 0;
+            final when = (rec['recorded_at'] ?? '').length >= 16
+                ? (rec['recorded_at'] ?? '').substring(0, 16)
+                : '';
+            final isPlayingThis = _playingRecordingId == id;
+            final transcript = rec['transcript'] ?? '';
+            final tStatus = rec['transcript_status'] ?? '';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: const Color(0xFFF3EAFF),
+                            child: Icon(
+                              incoming
+                                  ? Icons.call_received
+                                  : Icons.call_made,
+                              color: kEcallerPurple,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  other ?? '',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Text(
+                                  '${incoming ? 'Incoming' : 'Outgoing'}'
+                                  '${when.isEmpty ? '' : ' · $when'}'
+                                  '${seconds > 0 ? ' · ${_formatTime(seconds)}' : ''}',
+                                  style: const TextStyle(
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_loadingRecordingId == id)
+                            const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                              ),
+                            )
+                          else
+                            IconButton(
+                              tooltip: isPlayingThis && _recordingIsPlaying
+                                  ? 'Pause'
+                                  : 'Play recording',
+                              onPressed: () => _playRecording(rec),
+                              icon: Icon(
+                                isPlayingThis && _recordingIsPlaying
+                                    ? Icons.pause_circle_filled
+                                    : Icons.play_circle_filled,
+                                color: kEcallerPurple,
+                                size: 36,
+                              ),
+                            ),
+                          IconButton(
+                            tooltip: 'Delete recording',
+                            onPressed: () => _deleteRecording(rec),
+                            icon: const Icon(Icons.delete_outline),
+                          ),
+                        ],
+                      ),
+                      if (isPlayingThis)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            '${_formatTime(_recordingPosition.inSeconds)}'
+                            '${_recordingDuration != null ? ' / ${_formatTime(_recordingDuration!.inSeconds)}' : ''}',
+                            style: const TextStyle(color: Colors.black54),
+                          ),
+                        ),
+                      if (rec['status'] != 'ready')
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            'Audio not saved yet (${rec['status']}). '
+                            'Tap refresh to sync again.',
+                            style: const TextStyle(
+                              color: Color(0xFFB54708),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      if (transcript.isNotEmpty)
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Transcript',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          children: [
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: SelectableText(transcript),
+                            ),
+                          ],
+                        )
+                      else if (tStatus == 'pending')
+                        const Text(
+                          'Transcribing... tap refresh in a moment.',
+                          style: TextStyle(color: Colors.black54),
+                        )
+                      else
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: _syncingRecordings
+                                ? null
+                                : () => _transcribeRecording(rec),
+                            icon: const Icon(Icons.text_snippet_outlined),
+                            label: Text(
+                              tStatus == 'failed'
+                                  ? 'Retry transcript'
+                                  : 'Transcribe',
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
         ],
       ),
     );
@@ -5357,7 +5793,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                       Padding(
                         padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
                         child: Text(
-                          'It shows what both speakers said, with speaker labels and timestamps. The AI summary shows key points and action items.',
+                          'It shows what was said in the call, with timestamps. AI summaries are not connected yet.',
                         ),
                       ),
                     ],

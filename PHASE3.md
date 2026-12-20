@@ -246,3 +246,64 @@ Notes:
    dialog (price per month, charged to Telnyx balance) → **Buy number**.
    The number appears in My Numbers as Active and in Dialer Call-from;
    call it from your mobile to test ringing, and text it to test SMS.
+
+## Call recording + transcript
+
+Recording is Telnyx native trunking recording, switched on in the
+portal in two places (there is no single connection toggle):
+
+- **Incoming:** Telnyx → My Numbers → +1 214-807-4898 → pencil →
+  Voice → Services → **Call Recording ON**, format **MP3**, **Single
+  Channel** → Save. (Voicemail stays ON too: missed calls still go to
+  voicemail, answered calls are recorded.)
+- **Outgoing:** Telnyx → Outbound Voice Profiles → the E-Caller
+  profile → Advanced Settings → **Record Outbound Calls**: all calls
+  (or only ANI +12148074898), MP3, Single Channel → Save.
+
+Trunking recordings do not arrive by webhook, so the app syncs them:
+opening **Recordings**, tapping its refresh icon, or ending a
+connected call calls the `recordings-sync` Edge Function, which lists
+recent recordings via the Telnyx API, keeps only calls to/from your
+own numbers (voicemail deposits are skipped), copies the audio into
+the private Supabase Storage bucket `recordings` (Telnyx download
+URLs expire), and transcribes with Telnyx Speech-to-Text
+(`openai/whisper-large-v3-turbo`, multilingual incl. Tagalog) using
+the same `TELNYX_API_KEY` - no new account or key. The Recordings
+page plays audio, shows the transcript with [mm:ss] timestamps,
+searches transcripts, and can retry a failed transcript or delete a
+recording. AI summaries are not connected yet and the page says so.
+
+**Consent:** when recording is on, tell the other person at the start
+of the call: "This call may be recorded for quality and training."
+Some places require both sides to agree before recording.
+
+### Setup steps
+
+1. Supabase → SQL Editor → run the updated `supabase/schema.sql`
+   again (adds `recordings` table + private `recordings` bucket).
+2. Supabase → Edge Functions → deploy `recordings-sync` from
+   `supabase/functions/recordings-sync/index.ts`, **Verify JWT ON**.
+   Secret `TELNYX_API_KEY` is already set and reused.
+3. Telnyx portal: turn ON incoming recording on the number and
+   outbound recording on the Outbound Voice Profile (above).
+4. Update the app (only `lib/main.dart` changed; no `pub get` needed).
+
+### Test recording + transcript
+
+1. Log in (not Guest), call your mobile from the Dialer, talk for
+   about 30 seconds, hang up. Say the consent line first.
+2. Open **Recordings** (or wait ~25 seconds): the call appears with
+   play button; tap play to listen; tap **Transcript** to read it.
+3. Call +1 214-807-4898 from your mobile, answer in the app, talk,
+   hang up; refresh Recordings - the incoming recording appears too.
+4. If nothing appears: check both Telnyx recording toggles are ON and
+   saved, then Supabase → Edge Functions → `recordings-sync` → Logs.
+
+Costs: Telnyx recording about **$0.002/min** with free storage, plus
+transcription about **$0.0015-$0.005/min** depending on the STT model
+(Deepgram Nova-3 via Telnyx is $0.005/min; OpenAI gpt-transcribe
+would be $0.0045/min but needs a separate OpenAI key, so Telnyx STT
+is used). A 1-minute recorded + transcribed call costs well under
+1 cent on top of the call minute itself, from the Telnyx balance.
+Recordings stay in Telnyx for 1 year and in Supabase until deleted
+in the app.
