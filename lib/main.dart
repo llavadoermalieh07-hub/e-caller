@@ -2744,7 +2744,8 @@ class _EcallerHomeState extends State<EcallerHome> {
   /// In-app Telnyx setup so the SIP password is typed here, never in a long
   /// terminal command. The password stays in memory only: it is not saved
   /// to the database, git, or this device, so it is asked again after a
-  /// full page refresh.
+  /// full page refresh. Username and caller number (not secret) are saved
+  /// to `telnyx_settings` so they survive a refresh.
   Future<void> _showTelnyxSetup() async {
     final user = TextEditingController(text: _calling.sipUser);
     final caller = TextEditingController(text: _calling.callerNumber);
@@ -2793,7 +2794,7 @@ class _EcallerHomeState extends State<EcallerHome> {
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(
                   labelText: 'Caller number',
-                  hintText: '+12132140898',
+                  hintText: '+12148074898',
                 ),
               ),
             ],
@@ -2817,6 +2818,33 @@ class _EcallerHomeState extends State<EcallerHome> {
         sipPassword: password.text,
         callerNumber: caller.text,
       );
+      // Save only the non-secret parts so a refresh keeps the right
+      // username/caller number (and inbound SMS can find this account).
+      // The SIP password is never saved anywhere.
+      final account = _user;
+      if (account != null &&
+          user.text.trim().isNotEmpty &&
+          caller.text.trim().isNotEmpty) {
+        try {
+          await supabase.from('telnyx_settings').upsert({
+            'user_id': account.id,
+            'caller_number': caller.text.trim(),
+            'sip_username': user.text.trim(),
+            'enabled': true,
+          });
+        } catch (_) {
+          // Schema not updated yet; setup still works for this session.
+        }
+      }
+      if (caller.text.trim().isNotEmpty) {
+        _callFrom = caller.text.trim();
+      }
+      if (!mounted) {
+        user.dispose();
+        caller.dispose();
+        password.dispose();
+        return;
+      }
       setState(() {});
       if (_calling.isConfigured) {
         await _calling.connect();
