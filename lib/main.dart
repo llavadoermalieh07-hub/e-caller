@@ -2508,24 +2508,41 @@ class _EcallerHomeState extends State<EcallerHome> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      DropdownButtonFormField<String>(
-                        value: _numbers.any((n) => n['number'] == _callFrom)
-                            ? _callFrom
-                            : (_numbers.isEmpty ? null : _numbers.first['number']),
-                        hint: const Text('No virtual number yet — add one in My Numbers'),
-                        decoration: const InputDecoration(
-                          labelText: 'Call from',
-                        ),
-                        items: _numbers
-                            .map(
-                              (n) => DropdownMenuItem(
-                                value: n['number'],
-                                child: Text("${n['number']} · ${n['country']}"),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) {
-                          if (value != null) setState(() => _callFrom = value);
+                      Builder(
+                        builder: (context) {
+                          // Only real numbers belong here; pending requests
+                          // all share one label and crash the dropdown.
+                          final real = <String>{
+                            if (_calling.callerNumber.startsWith('+'))
+                              _calling.callerNumber,
+                            for (final n in _numbers)
+                              if ('${n['number']}'.startsWith('+'))
+                                '${n['number']}',
+                          }.toList();
+                          return DropdownButtonFormField<String>(
+                            value: real.contains(_callFrom)
+                                ? _callFrom
+                                : (real.isEmpty ? null : real.first),
+                            hint: const Text(
+                              'No virtual number yet — add one in My Numbers',
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Call from',
+                            ),
+                            items: real
+                                .map(
+                                  (number) => DropdownMenuItem(
+                                    value: number,
+                                    child: Text(number),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _callFrom = value);
+                              }
+                            },
+                          );
                         },
                       ),
                       const SizedBox(height: 16),
