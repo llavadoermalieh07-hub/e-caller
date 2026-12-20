@@ -1162,6 +1162,8 @@ class EcallerHome extends StatefulWidget {
 }
 
 class _EcallerHomeState extends State<EcallerHome> {
+  bool _showSipPassword = false;
+
   static const List<NavItem> _navItems = [
     NavItem('Dashboard', 'Welcome to E-Caller', Icons.dashboard_outlined),
     NavItem('Callbox', 'Calls, SMS and voicemail', Icons.inbox_outlined),
@@ -2736,10 +2738,23 @@ class _EcallerHomeState extends State<EcallerHome> {
                 decoration: const InputDecoration(labelText: 'SIP username'),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: password,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'SIP password'),
+              StatefulBuilder(
+                builder: (context, setLocal) => TextField(
+                  controller: password,
+                  obscureText: !_showSipPassword,
+                  decoration: InputDecoration(
+                    labelText: 'SIP password',
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _showSipPassword
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                      ),
+                      onPressed: () =>
+                          setLocal(() => _showSipPassword = !_showSipPassword),
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
