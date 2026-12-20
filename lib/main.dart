@@ -1148,8 +1148,12 @@ class CallItem {
     required this.time,
     required this.duration,
     required this.recorded,
+    this.id = '',
+    this.createdAt,
   });
 
+  final String id;
+  final DateTime? createdAt;
   final String name;
   final String number;
   final String type;
@@ -1260,7 +1264,27 @@ class _EcallerHomeState extends State<EcallerHome> {
   final Set<String> _seenVoicemailIds = {};
   int get _unreadVoicemailCount =>
       _voicemails.where((v) => v['heard'] != 'true').length;
-  int get _unreadCount => _unreadSmsCount + _unreadVoicemailCount;
+  // Missed calls from today that she has not seen yet. Opening Call
+  // History moves the watermark to now, so those missed calls stop
+  // counting; a missed call after that counts again. The watermark
+  // (not call ids) is used so a locally logged missed call replaced
+  // by its database row on reload is never counted twice.
+  static DateTime _startOfToday() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  DateTime _missedCallsSeenAt = _startOfToday();
+  int get _unseenMissedCallCount => _calls
+      .where(
+        (c) =>
+            c.type == 'Missed' &&
+            c.createdAt != null &&
+            c.createdAt!.isAfter(_missedCallsSeenAt),
+      )
+      .length;
+  int get _unreadCount =>
+      _unreadSmsCount + _unreadVoicemailCount + _unseenMissedCallCount;
   final AudioPlayer _voicemailPlayer = AudioPlayer();
   String? _playingVoicemailId;
   String? _loadingVoicemailId;
@@ -1409,6 +1433,7 @@ class _EcallerHomeState extends State<EcallerHome> {
     _smsPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       _pollNewSms();
       _pollVoicemails();
+      _pollMissedCalls();
     });
     _voicemailStateSub = _voicemailPlayer.playerStateStream.listen((state) {
       if (!mounted) return;
@@ -1660,6 +1685,83 @@ class _EcallerHomeState extends State<EcallerHome> {
     }
   }
 
+
+  // Picks up missed calls logged since the last check (for example
+  // from another signed-in session) so the Callbox missed-call count
+  // and badge stay current while the app is open.
+  Future<void> _pollMissedCalls() async {
+    final user = _user;
+    if (user == null) return; // Guest preview has no real calls.
+    try {
+      final rows = await supabase
+          .from('calls')
+          .select()
+          .eq('user_id', user.id)
+          .eq('direction', 'missed')
+          .order('created_at', ascending: false)
+          .limit(100);
+      if (!mounted) return;
+      final fresh = <CallItem>[];
+      for (final row in rows) {
+        final id = '${row['id'] ?? ''}';
+        if (id.isEmpty || _calls.any((c) => c.id == id)) continue;
+        final createdAt = DateTime.tryParse(
+          '${row['created_at'] ?? ''}',
+        )?.toLocal();
+        final number = '${row['from_number'] ?? ''}';
+        // Skip the database copy of a missed call this session already
+        // logged locally (same number, moments apart).
+        final alreadyLocal = _calls.any(
+          (c) =>
+              c.type == 'Missed' &&
+              c.number == number &&
+              c.createdAt != null &&
+              createdAt != null &&
+              c.createdAt!.difference(createdAt).inMinutes.abs() < 2,
+        );
+        if (alreadyLocal) continue;
+        fresh.add(
+          CallItem(
+            id: id,
+            createdAt: createdAt,
+            name: 'Missed Call',
+            number: number,
+            type: 'Missed',
+            time: '${row['created_at'] ?? ''}'.length >= 16
+                ? '${row['created_at']}'.substring(0, 16)
+                : 'Earlier',
+            duration: _formatTime(
+              (row['duration_seconds'] as num?)?.toInt() ?? 0,
+            ),
+            recorded: row['recording_url'] != null,
+          ),
+        );
+      }
+      if (fresh.isEmpty) return;
+      final unseen = fresh
+          .where(
+            (c) =>
+                c.createdAt != null &&
+                c.createdAt!.isAfter(_missedCallsSeenAt),
+          )
+          .toList();
+      setState(() {
+        _calls.insertAll(0, fresh);
+        // Already looking at Call History: these are seen.
+        if (_selectedIndex == 6) _missedCallsSeenAt = DateTime.now();
+      });
+      if (unseen.isNotEmpty && _selectedIndex != 6 && _notifications) {
+        _toast(
+          unseen.length == 1
+              ? 'Missed call from ${unseen.first.number}.'
+              : '${unseen.length} missed calls.',
+        );
+      }
+    } catch (_) {
+      // Offline or schema not ready; next poll tries again.
+    }
+  }
+
   Future<void> _loadPhase3Data({bool refreshOnly = false}) async {
     final user = _user;
     if (user == null) return; // Guest preview stays local-only.
@@ -1714,6 +1816,10 @@ class _EcallerHomeState extends State<EcallerHome> {
           ..addAll([
             for (final row in calls)
               CallItem(
+                id: '${row['id'] ?? ''}',
+                createdAt: DateTime.tryParse(
+                  '${row['created_at'] ?? ''}',
+                )?.toLocal(),
                 name: '${row['direction'] ?? ''}' == 'incoming'
                     ? 'Incoming Call'
                     : '${row['direction'] ?? ''}' == 'missed'
@@ -1749,6 +1855,10 @@ class _EcallerHomeState extends State<EcallerHome> {
                 'country': '${row['country'] ?? ''}',
                 'status': '${row['status'] ?? 'Pending'}',
                 'assigned': '${row['assigned_to'] ?? 'Main line'}',
+                'order_id': '${row['telnyx_order_id'] ?? ''}',
+                'cost': row['monthly_cost'] == null
+                    ? ''
+                    : '${row['monthly_cost']}',
               },
           ]);
         if (ivr != null) {
@@ -1888,6 +1998,7 @@ class _EcallerHomeState extends State<EcallerHome> {
         _calls.insert(
           0,
           CallItem(
+            createdAt: DateTime.now(),
             name: missed
                 ? 'Missed Call'
                 : direction == 'Incoming'
@@ -1959,7 +2070,11 @@ class _EcallerHomeState extends State<EcallerHome> {
 
   void _selectPage(int index) {
     if (index != _selectedIndex) _pageHistory.add(_selectedIndex);
-    setState(() => _selectedIndex = index);
+    setState(() {
+      _selectedIndex = index;
+      // Opening Call History means today's missed calls are seen.
+      if (index == 6) _missedCallsSeenAt = DateTime.now();
+    });
     // Opening Callbox reloads SMS/calls from Supabase, so a text that
     // just arrived shows without refreshing the whole browser page.
     if (index == 1) _loadPhase3Data(refreshOnly: true);
@@ -1970,7 +2085,10 @@ class _EcallerHomeState extends State<EcallerHome> {
 
   void _goBack() {
     if (_pageHistory.isEmpty) return;
-    setState(() => _selectedIndex = _pageHistory.removeLast());
+    setState(() {
+      _selectedIndex = _pageHistory.removeLast();
+      if (_selectedIndex == 6) _missedCallsSeenAt = DateTime.now();
+    });
   }
 
   Future<void> _openPayment({Plan? plan}) async {
@@ -2737,6 +2855,39 @@ class _EcallerHomeState extends State<EcallerHome> {
     );
   }
 
+  // One unread-count chip in the Callbox header, e.g. "1 voicemail".
+  // Always shown (even at 0) so she can see at a glance what is
+  // unread; pink and bold when there is something new.
+  Widget _unreadChip({
+    required IconData icon,
+    required int count,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    final hasNew = count > 0;
+    return ActionChip(
+      avatar: Icon(
+        icon,
+        size: 18,
+        color: hasNew ? kEcallerPink : Colors.black45,
+      ),
+      label: Text(
+        '$count $label${count == 1 ? '' : 's'}',
+        style: TextStyle(
+          fontWeight: hasNew ? FontWeight.w900 : FontWeight.normal,
+          color: hasNew ? Colors.black : Colors.black54,
+        ),
+      ),
+      backgroundColor: hasNew
+          ? kEcallerPink.withValues(alpha: 0.14)
+          : null,
+      side: hasNew
+          ? const BorderSide(color: kEcallerPink)
+          : null,
+      onPressed: onTap,
+    );
+  }
+
   Widget _callboxPage() {
     final openNumber = _openConversationNumber;
     if (openNumber != null) return _conversationPage(openNumber);
@@ -2767,6 +2918,48 @@ class _EcallerHomeState extends State<EcallerHome> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _unreadChip(
+                icon: Icons.voicemail_outlined,
+                count: _unreadVoicemailCount,
+                label: 'voicemail',
+                onTap: () {
+                  setState(() => _callboxSearchController.clear());
+                  _toast(
+                    _unreadVoicemailCount == 0
+                      ? 'No new voicemail.'
+                        : '$_unreadVoicemailCount new voicemail'
+                              '${_unreadVoicemailCount == 1 ? '' : 's'} below — tap play to listen.',
+                  );
+                },
+              ),
+              _unreadChip(
+                icon: Icons.sms_outlined,
+                count: _unreadSmsCount,
+                label: 'message',
+                onTap: () {
+                  setState(() => _callboxSearchController.clear());
+                  _toast(
+                    _unreadSmsCount == 0
+                      ? 'No unread messages.'
+                        : '$_unreadSmsCount unread message'
+                              '${_unreadSmsCount == 1 ? '' : 's'} below — tap to open.',
+                  );
+                },
+              ),
+              _unreadChip(
+                icon: Icons.phone_missed_outlined,
+                count: _unseenMissedCallCount,
+                label: 'missed call',
+                // Opens Call History, which marks them seen.
+                onTap: () => _selectPage(6),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
@@ -3637,100 +3830,348 @@ class _EcallerHomeState extends State<EcallerHome> {
     }
   }
 
+  // --- Real Add Number (telnyx-numbers Edge Function) ---
+  // Search is free. Buying charges the Telnyx balance monthly and only
+  // happens after the confirm dialog; the server also refuses a buy
+  // without confirm: true.
+  Future<Map<String, dynamic>> _invokeNumbers(
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final res = await supabase.functions.invoke(
+        'telnyx-numbers',
+        body: body,
+      );
+      final data = res.data;
+      if (data is Map) return Map<String, dynamic>.from(data);
+      return {'ok': false, 'error': 'Unexpected reply: $data'};
+    } on FunctionException catch (e) {
+      final details = e.details;
+      return {
+        'ok': false,
+        'error':
+            '${details is Map ? details['error'] : details ?? 'Error ${e.status}'}',
+      };
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+  }
+
+  Map<String, String> _numberEntryFromRow(Map row) => {
+    'id': '${row['id'] ?? ''}',
+    'number': (row['phone_number'] ?? '').toString().isEmpty
+        ? 'Number request pending'
+        : '${row['phone_number']}',
+    'country': '${row['country'] ?? ''}',
+    'status': '${row['status'] ?? 'Pending'}',
+    'assigned': '${row['assigned_to'] ?? 'Main line'}',
+    'order_id': '${row['telnyx_order_id'] ?? ''}',
+    'cost': row['monthly_cost'] == null ? '' : '${row['monthly_cost']}',
+  };
+
+  Future<void> _syncNumbersFromTelnyx() async {
+    if (_user == null) {
+      _toast('Log in first (not Guest) to sync your Telnyx numbers.');
+      return;
+    }
+    _toast('Checking Telnyx for your numbers...');
+    final result = await _invokeNumbers({'action': 'sync'});
+    if (!mounted) return;
+    if (result['ok'] != true) {
+      _toast('Sync failed: ${result['error']}');
+      return;
+    }
+    await _loadPhase3Data(refreshOnly: true);
+    if (!mounted) return;
+    final imported = result['imported'] ?? 0;
+    _toast(
+      imported == 0
+          ? 'Already up to date. No number was bought.'
+          : 'Imported $imported number(s) from Telnyx. Nothing was bought.',
+    );
+  }
+
+  Future<void> _refreshNumberStatuses() async {
+    // Re-check Telnyx orders still Pending (regulatory countries), then
+    // reload the list. Never buys anything.
+    for (final number in _numbers) {
+      final orderId = number['order_id'] ?? '';
+      if (number['status'] == 'Pending' && orderId.isNotEmpty) {
+        await _invokeNumbers({'action': 'status', 'order_id': orderId});
+      }
+    }
+    await _loadPhase3Data(refreshOnly: true);
+    if (mounted) _toast('My Numbers refreshed.');
+  }
+
   Future<void> _showAddNumber() async {
+    if (_user == null) {
+      _toast('Log in first (not Guest) to add a real number.');
+      return;
+    }
+    const countries = {
+      'United States': 'US',
+      'Canada': 'CA',
+      'United Kingdom': 'GB',
+      'Philippines': 'PH',
+    };
     var country = 'United States';
     var assigned = 'Main line';
-    const countries = ['United States', 'Canada', 'United Kingdom', 'Philippines'];
-    final saved = await showDialog<bool>(
+    final areaCode = TextEditingController();
+    var searching = false;
+    var buying = '';
+    var error = '';
+    var searched = false;
+    var results = <Map<String, dynamic>>[];
+
+    await showDialog<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add Number'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                value: country,
-                decoration: const InputDecoration(labelText: 'Country'),
-                items: countries
-                    .map(
-                      (name) =>
-                          DropdownMenuItem(value: name, child: Text(name)),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() => country = value);
-                  }
-                },
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          Future<void> search() async {
+            setDialogState(() {
+              searching = true;
+              error = '';
+              searched = false;
+              results = [];
+            });
+            final result = await _invokeNumbers({
+              'action': 'search',
+              'country_code': countries[country],
+              'area_code': areaCode.text.trim(),
+            });
+            if (!dialogContext.mounted) return;
+            setDialogState(() {
+              searching = false;
+              searched = true;
+              if (result['ok'] == true) {
+                results = [
+                  for (final n in (result['numbers'] as List? ?? []))
+                    Map<String, dynamic>.from(n as Map),
+                ];
+              } else {
+                error = '${result['error']}';
+              }
+            });
+          }
+
+          Future<void> buy(Map<String, dynamic> candidate) async {
+            final phone = '${candidate['phone_number']}';
+            final monthly = candidate['monthly_cost'];
+            final price = monthly == null
+                ? 'the monthly price shown by Telnyx'
+                : '\$${double.tryParse('$monthly')?.toStringAsFixed(2) ?? monthly}/month';
+            final confirmed = await showDialog<bool>(
+              context: dialogContext,
+              builder: (confirmContext) => AlertDialog(
+                title: Text('Buy $phone?'),
+                content: Text(
+                  'This charges your Telnyx balance $price, starting '
+                  'now and every month until you cancel the number in '
+                  'the Telnyx portal.\n\nVoice and SMS are set up '
+                  'automatically. Voicemail must be turned on for this '
+                  'number in the Telnyx portal if you want it.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(confirmContext, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(confirmContext, true),
+                    child: const Text('Buy number'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: assigned,
-                decoration: const InputDecoration(labelText: 'Assigned to'),
-                items: _assignmentOptions
-                    .map(
-                      (option) => DropdownMenuItem(
-                        value: option,
-                        child: Text(option),
+            );
+            if (confirmed != true || !dialogContext.mounted) return;
+            setDialogState(() {
+              buying = phone;
+              error = '';
+            });
+            final result = await _invokeNumbers({
+              'action': 'buy',
+              'phone_number': phone,
+              'country': country,
+              'assigned_to': assigned,
+              'monthly_cost': monthly,
+              'confirm': true,
+            });
+            if (!dialogContext.mounted) return;
+            setDialogState(() => buying = '');
+            if (result['ok'] != true) {
+              setDialogState(() => error = '${result['error']}');
+              return;
+            }
+            final row = result['number'];
+            if (mounted && row is Map) {
+              setState(() {
+                _numbers.removeWhere((n) => n['number'] == phone);
+                _numbers.insert(0, _numberEntryFromRow(row));
+                if (!_callFrom.startsWith('+')) _callFrom = phone;
+              });
+            }
+            if (dialogContext.mounted) Navigator.pop(dialogContext);
+            _toast(
+              result['order_status'] == 'success'
+                  ? '$phone is yours and Active. Call it to test!'
+                  : '$phone ordered. Telnyx status: '
+                        '${result['order_status']} — tap refresh in '
+                        'My Numbers to re-check.',
+            );
+          }
+
+          return AlertDialog(
+            title: const Text('Add Number'),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Search real numbers. Searching is free; you only '
+                      'pay if you tap Buy and confirm.',
+                      style: TextStyle(color: Colors.black54),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: country,
+                      decoration: const InputDecoration(labelText: 'Country'),
+                      items: countries.keys
+                          .map(
+                            (name) => DropdownMenuItem(
+                              value: name,
+                              child: Text(name),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => country = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: areaCode,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Area code (optional)',
+                        hintText: 'e.g. 214',
                       ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() => assigned = value);
-                  }
-                },
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: assigned,
+                      decoration: const InputDecoration(
+                        labelText: 'Assigned to',
+                      ),
+                      items: _assignmentOptions
+                          .map(
+                            (option) => DropdownMenuItem(
+                              value: option,
+                              child: Text(option),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => assigned = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: searching ? null : search,
+                      icon: searching
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.search),
+                      label: Text(
+                        searching ? 'Searching...' : 'Search numbers',
+                      ),
+                    ),
+                    if (error.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        error,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ],
+                    if (searched && results.isEmpty && error.isEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'No numbers found. Try another area code or '
+                        'country. Some countries need documents or have '
+                        'no numbers available.',
+                      ),
+                    ],
+                    for (final candidate in results) ...[
+                      const Divider(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${candidate['phone_number']}',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Text(
+                                  [
+                                    if (candidate['monthly_cost'] != null)
+                                      '\$${double.tryParse('${candidate['monthly_cost']}')?.toStringAsFixed(2) ?? candidate['monthly_cost']}/month',
+                                    if ('${candidate['region'] ?? ''}'
+                                        .isNotEmpty)
+                                      '${candidate['region']}',
+                                    ((candidate['features'] as List?) ?? [])
+                                        .join(' + '),
+                                  ].where((s) => s.isNotEmpty).join(' • '),
+                                  style: const TextStyle(
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FilledButton(
+                            onPressed: buying.isEmpty
+                                ? () => buy(candidate)
+                                : null,
+                            child: Text(
+                              buying == candidate['phone_number']
+                                  ? 'Buying...'
+                                  : 'Buy',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Add Number'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
-    if (saved == true) {
-      final entry = {
-        'id': '',
-        'number': 'Number request pending',
-        'country': country,
-        'status': 'Pending',
-        'assigned': assigned,
-      };
-      final user = _user;
-      if (user != null) {
-        try {
-          final row = await supabase
-              .from('virtual_numbers')
-              .insert({
-                'user_id': user.id,
-                'phone_number': null,
-                'country': country,
-                'assigned_to': assigned,
-                'status': 'Pending',
-              })
-              .select()
-              .single();
-          entry['id'] = '${row['id'] ?? ''}';
-        } catch (_) {
-          // Schema not updated yet; request still shows locally.
-        }
-      }
-      if (!mounted) return;
-      setState(() => _numbers.add(entry));
-      _toast(
-        'Number request submitted for $country. Real numbers are bought '
-        'in the Telnyx portal (see PHASE3.md).',
-      );
-    }
   }
 
   Widget _numbersPage() {
@@ -3746,6 +4187,18 @@ class _EcallerHomeState extends State<EcallerHome> {
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
                 ),
               ),
+              OutlinedButton.icon(
+                onPressed: _syncNumbersFromTelnyx,
+                icon: const Icon(Icons.sync),
+                label: const Text('Sync from Telnyx'),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: _refreshNumberStatuses,
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Refresh',
+              ),
+              const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: _showAddNumber,
                 icon: const Icon(Icons.add),
@@ -3755,7 +4208,7 @@ class _EcallerHomeState extends State<EcallerHome> {
           ),
           const SizedBox(height: 16),
           if (_numbers.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(24), child: Text('No virtual number yet. Click Add Number to choose a country and get your number.'))),
+            const Card(child: Padding(padding: EdgeInsets.all(24), child: Text('No virtual number yet. Click Add Number to search and buy a real number, or Sync from Telnyx if you already bought one in the portal.'))),
           Wrap(
             spacing: 14,
             runSpacing: 14,
@@ -3780,7 +4233,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '${number['country']}\nAssigned to: ${_effectiveAssignment(number)}',
+                              '${number['country']}\nAssigned to: ${_effectiveAssignment(number)}'
+                              '${(number['cost'] ?? '').isEmpty ? '' : '\n\$${double.tryParse(number['cost']!)?.toStringAsFixed(2) ?? number['cost']}/month (Telnyx)'}',
                               style: const TextStyle(color: Colors.black54),
                             ),
                             const SizedBox(height: 16),

@@ -191,3 +191,58 @@ voicemail costs well under one cent from the Telnyx balance.
 - US outbound calls: about $0.007/min Telnyx cost (customer price is
   separate, in Plans & Billing).
 - Calls to Philippine mobiles: about $0.30+/min — test with US first.
+
+## Add Number (real search + buy in the app)
+
+My Numbers → **Add Number** searches Telnyx inventory (country + optional
+area code) and shows real numbers with their monthly price. Tapping
+**Buy** asks for confirmation first — buying charges the Telnyx balance
+(about $1/month for a US local number, billed monthly until cancelled in
+the Telnyx portal). Search itself is free and buys nothing.
+
+The `telnyx-numbers` Edge Function does the Telnyx API work server-side
+(the API key never reaches the app): `GET /v2/available_phone_numbers`
+for search and `POST /v2/number_orders` for the purchase, with the
+order already assigned to SIP Connection **E-Caller2** (found by name,
+or set `TELNYX_CONNECTION_ID`) and the messaging profile
+(`TELNYX_MESSAGING_PROFILE_ID`), so inbound calls ring in the app and
+inbound SMS arrives with no portal steps. The number is saved to
+`virtual_numbers` as **Active** (or **Pending** if Telnyx needs
+regulatory documents, e.g. some countries — re-check from My Numbers
+refresh). It then appears in My Numbers and in the Dialer Call-from list.
+
+**Sync from Telnyx** (My Numbers) imports numbers already owned in
+Telnyx, like +1 214-807-4898 bought in the portal, into My Numbers.
+It buys nothing.
+
+Notes:
+- Voicemail is per-number in Telnyx: a newly bought number has no
+  voicemail until Voice Mail is turned ON for it in the portal
+  (My Numbers → pencil → Voice tab), same as the first number.
+- Philippines numbers may be unavailable or need regulatory documents;
+  the app shows Telnyx's real answer instead of pretending.
+- To stop paying for a number, delete it in the Telnyx portal
+  (Numbers → My Numbers). Deleting in the app alone does not cancel
+  Telnyx billing.
+
+### Setup steps (Supabase only, free)
+
+1. Supabase → SQL Editor → run the updated `supabase/schema.sql` again
+   (adds `telnyx_order_id` / `monthly_cost` to `virtual_numbers`).
+2. Supabase → Edge Functions → deploy `telnyx-numbers` from
+   `supabase/functions/telnyx-numbers/index.ts`, with **Verify JWT ON**
+   (only signed-in users may search/buy). Secrets `TELNYX_API_KEY` and
+   `TELNYX_MESSAGING_PROFILE_ID` are already set for SMS and are reused.
+
+### Test Add Number
+
+1. Update the app, run it, log in (not Guest).
+2. My Numbers → **Sync from Telnyx** → +1 214-807-4898 should appear
+   as Active. Nothing is charged.
+3. My Numbers → **Add Number** → United States, area code 214 →
+   **Search numbers** → real numbers with prices appear. Nothing is
+   charged yet.
+4. Only if you really want a second number: **Buy** → read the confirm
+   dialog (price per month, charged to Telnyx balance) → **Buy number**.
+   The number appears in My Numbers as Active and in Dialer Call-from;
+   call it from your mobile to test ringing, and text it to test SMS.

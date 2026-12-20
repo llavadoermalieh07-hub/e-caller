@@ -199,3 +199,12 @@ create policy "voicemails audio owner delete" on storage.objects
     bucket_id = 'voicemails'
     and (storage.foldername(name))[1] = auth.uid()::text
   );
+
+-- Real Add Number (telnyx-numbers Edge Function buys via Telnyx API).
+alter table public.virtual_numbers add column if not exists telnyx_order_id text;
+alter table public.virtual_numbers add column if not exists monthly_cost numeric;
+
+-- One row per real number per user (pending requests have no number).
+create unique index if not exists virtual_numbers_user_phone_key
+  on public.virtual_numbers (user_id, phone_number)
+  where phone_number is not null;
