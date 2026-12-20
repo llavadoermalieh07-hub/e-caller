@@ -150,3 +150,52 @@ create policy "ivr_settings owner all" on public.ivr_settings
 drop policy if exists "telnyx_settings owner all" on public.telnyx_settings;
 create policy "telnyx_settings owner all" on public.telnyx_settings
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Voicemail (Telnyx native voicemail on the SIP number). The
+-- voicemail-webhook Edge Function inserts one row per deposited message
+-- and copies the recording into the private "voicemails" Storage bucket
+-- at <user_id>/<voicemail_id>.<ext>, because Telnyx recording URLs expire.
+create table if not exists public.voicemails (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  from_number text,
+  to_number text,
+  recording_path text,
+  recording_url text,
+  duration_seconds integer,
+  heard boolean not null default false,
+  status text not null default 'ready',
+  call_session_id text,
+  created_at timestamptz not null default now()
+);
+
+-- Webhook retries must not duplicate a voicemail.
+create unique index if not exists voicemails_call_session_id_key
+  on public.voicemails (call_session_id)
+  where call_session_id is not null;
+
+alter table public.voicemails enable row level security;
+
+drop policy if exists "voicemails owner all" on public.voicemails;
+create policy "voicemails owner all" on public.voicemails
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Private bucket for voicemail audio. The Edge Function uploads with the
+-- service role; the app reads/deletes only its own folder via signed URLs.
+insert into storage.buckets (id, name, public)
+values ('voicemails', 'voicemails', false)
+on conflict (id) do nothing;
+
+drop policy if exists "voicemails audio owner read" on storage.objects;
+create policy "voicemails audio owner read" on storage.objects
+  for select using (
+    bucket_id = 'voicemails'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "voicemails audio owner delete" on storage.objects;
+create policy "voicemails audio owner delete" on storage.objects
+  for delete using (
+    bucket_id = 'voicemails'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );

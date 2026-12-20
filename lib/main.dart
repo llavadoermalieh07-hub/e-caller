@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:telnyx_webrtc/telnyx_webrtc.dart';
 import 'package:telnyx_webrtc/utils/logging/log_level.dart';
@@ -1252,10 +1253,23 @@ class _EcallerHomeState extends State<EcallerHome> {
   bool _callConnected = false;
   bool _callLogged = true;
   bool _freeSupportCall = false;
-  bool _voicemailStarted = false;
-  bool _voicemailPlaying = false;
-  int _voicemailSeconds = 0;
-  Timer? _voicemailTimer;
+  // Real voicemail: Telnyx native voicemail -> voicemail-webhook Edge
+  // Function -> public.voicemails + private Storage bucket "voicemails".
+  final List<Map<String, String>> _voicemails = [];
+  bool _voicemailBaselineLoaded = false;
+  final Set<String> _seenVoicemailIds = {};
+  int get _unreadVoicemailCount =>
+      _voicemails.where((v) => v['heard'] != 'true').length;
+  int get _unreadCount => _unreadSmsCount + _unreadVoicemailCount;
+  final AudioPlayer _voicemailPlayer = AudioPlayer();
+  String? _playingVoicemailId;
+  String? _loadingVoicemailId;
+  bool _voicemailIsPlaying = false;
+  Duration _voicemailPosition = Duration.zero;
+  Duration? _voicemailDuration;
+  StreamSubscription<PlayerState>? _voicemailStateSub;
+  StreamSubscription<Duration>? _voicemailPositionSub;
+  StreamSubscription<Duration?>? _voicemailDurationSub;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedIndex = 0;
@@ -1392,10 +1406,26 @@ class _EcallerHomeState extends State<EcallerHome> {
     _callSub = _calling.events.listen(_onCallEvent);
     _loadPhase3Data();
     // While the app is open, check for new inbound SMS every 30 seconds.
-    _smsPollTimer = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => _pollNewSms(),
-    );
+    _smsPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _pollNewSms();
+      _pollVoicemails();
+    });
+    _voicemailStateSub = _voicemailPlayer.playerStateStream.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _voicemailIsPlaying = state.playing;
+        if (state.processingState == ProcessingState.completed) {
+          _playingVoicemailId = null;
+          _voicemailPosition = Duration.zero;
+        }
+      });
+    });
+    _voicemailPositionSub = _voicemailPlayer.positionStream.listen((pos) {
+      if (mounted) setState(() => _voicemailPosition = pos);
+    });
+    _voicemailDurationSub = _voicemailPlayer.durationStream.listen((dur) {
+      if (mounted) setState(() => _voicemailDuration = dur);
+    });
   }
 
   User? get _user => supabase.auth.currentUser;
@@ -1471,6 +1501,162 @@ class _EcallerHomeState extends State<EcallerHome> {
       if (mounted) _applyMessages(messages);
     } catch (_) {
       // Offline or schema not ready; next poll tries again.
+    }
+  }
+
+  // Replaces the voicemail list from database rows and notifies about
+  // any voicemail not seen before (toast; the badge counts unheard
+  // voicemails), except on the first load, which only sets the baseline.
+  void _applyVoicemails(List<dynamic> rows) {
+    final loaded = <Map<String, String>>[
+      for (final row in rows)
+        {
+          'id': '${row['id'] ?? ''}',
+          'from': '${row['from_number'] ?? ''}',
+          'to': '${row['to_number'] ?? ''}',
+          'recording_path': '${row['recording_path'] ?? ''}',
+          'recording_url': '${row['recording_url'] ?? ''}',
+          'duration': '${row['duration_seconds'] ?? ''}',
+          'heard': '${row['heard'] ?? false}',
+          'status': '${row['status'] ?? ''}',
+          'created_at': '${row['created_at'] ?? ''}',
+        },
+    ];
+    final newOnes = <Map<String, String>>[];
+    for (final vm in loaded) {
+      final id = vm['id'] ?? '';
+      if (id.isEmpty || _seenVoicemailIds.contains(id)) continue;
+      _seenVoicemailIds.add(id);
+      if (!_voicemailBaselineLoaded) continue;
+      newOnes.add(vm);
+    }
+    _voicemailBaselineLoaded = true;
+    if (!mounted) return;
+    setState(() {
+      _voicemails
+        ..clear()
+        ..addAll(loaded);
+    });
+    if (newOnes.isNotEmpty && _notifications) {
+      final latest = newOnes.first['from'];
+      _toast(
+        newOnes.length == 1
+            ? 'New voicemail from $latest'
+            : '${newOnes.length} new voicemails, latest from $latest',
+      );
+    }
+  }
+
+  Future<void> _pollVoicemails() async {
+    final user = _user;
+    if (user == null) return; // Guest preview has no real voicemail.
+    try {
+      final rows = await supabase
+          .from('voicemails')
+          .select()
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(100);
+      if (mounted) _applyVoicemails(rows);
+    } catch (_) {
+      // Voicemails table not created yet (schema.sql not re-run) or
+      // offline; Callbox simply shows no voicemail. Next poll retries.
+    }
+  }
+
+  Future<void> _markVoicemailHeard(Map<String, String> vm) async {
+    if (vm['heard'] == 'true') return;
+    setState(() => vm['heard'] = 'true');
+    final id = vm['id'] ?? '';
+    if (id.isEmpty) return;
+    try {
+      await supabase.from('voicemails').update({'heard': true}).eq('id', id);
+    } catch (_) {
+      // Heard state stays correct on this device; database catches up
+      // on the next successful update.
+    }
+  }
+
+  Future<void> _playVoicemail(Map<String, String> vm) async {
+    final id = vm['id'] ?? '';
+    if (_playingVoicemailId == id && id.isNotEmpty) {
+      if (_voicemailIsPlaying) {
+        await _voicemailPlayer.pause();
+      } else {
+        await _voicemailPlayer.play();
+      }
+      return;
+    }
+    setState(() => _loadingVoicemailId = id);
+    try {
+      var url = '';
+      final path = vm['recording_path'] ?? '';
+      if (path.isNotEmpty) {
+        url = await supabase.storage
+            .from('voicemails')
+            .createSignedUrl(path, 3600);
+      } else {
+        // Honest fallback: only the Telnyx link was stored; it may expire.
+        url = vm['recording_url'] ?? '';
+      }
+      if (url.isEmpty) {
+        _toast('No recording saved for this voicemail.');
+        return;
+      }
+      await _voicemailPlayer.setUrl(url);
+      if (!mounted) return;
+      setState(() {
+        _playingVoicemailId = id;
+        _voicemailPosition = Duration.zero;
+      });
+      await _markVoicemailHeard(vm);
+      await _voicemailPlayer.play();
+    } catch (e) {
+      _toast('Could not play this voicemail: $e');
+    } finally {
+      if (mounted) setState(() => _loadingVoicemailId = null);
+    }
+  }
+
+  Future<void> _deleteVoicemail(Map<String, String> vm) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete voicemail?'),
+        content: Text(
+          'Delete the voicemail from ${vm['from']}? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final id = vm['id'] ?? '';
+    if (_playingVoicemailId == id) {
+      await _voicemailPlayer.stop();
+      if (mounted) setState(() => _playingVoicemailId = null);
+    }
+    setState(() => _voicemails.removeWhere((v) => v['id'] == id));
+    try {
+      final path = vm['recording_path'] ?? '';
+      if (path.isNotEmpty) {
+        await supabase.storage.from('voicemails').remove([path]);
+      }
+      if (id.isNotEmpty) {
+        await supabase.from('voicemails').delete().eq('id', id);
+      }
+      _toast('Voicemail deleted.');
+    } catch (e) {
+      _toast('Voicemail removed here, but delete failed: $e');
+      _pollVoicemails();
     }
   }
 
@@ -1574,6 +1760,7 @@ class _EcallerHomeState extends State<EcallerHome> {
         }
       });
       _applyMessages(messages);
+      await _pollVoicemails();
       // A Callbox refresh must not touch the live Telnyx connection:
       // updateConfig disconnects, and the SIP password is memory-only.
       if (telnyx != null && !refreshOnly) {
@@ -1749,7 +1936,10 @@ class _EcallerHomeState extends State<EcallerHome> {
     _contactSearchController.dispose();
     _transcriptSearchController.dispose();
     _callboxSearchController.dispose();
-    _voicemailTimer?.cancel();
+    _voicemailStateSub?.cancel();
+    _voicemailPositionSub?.cancel();
+    _voicemailDurationSub?.cancel();
+    _voicemailPlayer.dispose();
     _callTimer?.cancel();
     _smsPollTimer?.cancel();
     _replyController.dispose();
@@ -1954,8 +2144,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                         borderRadius: BorderRadius.circular(13),
                       ),
                       leading: Badge(
-                        isLabelVisible: index == 1 && _unreadSmsCount > 0,
-                        label: Text('$_unreadSmsCount'),
+                        isLabelVisible: index == 1 && _unreadCount > 0,
+                        label: Text('$_unreadCount'),
                         backgroundColor: kEcallerPink,
                         child: Icon(
                           item.icon,
@@ -2566,6 +2756,13 @@ class _EcallerHomeState extends State<EcallerHome> {
                   .contains(callboxQuery),
         )
         .toList();
+    final visibleVoicemails = _voicemails
+        .where(
+          (vm) => 'voicemail ${vm['from']} ${vm['to']}'
+              .toLowerCase()
+              .contains(callboxQuery),
+        )
+        .toList();
     return _pageShell(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2659,11 +2856,48 @@ class _EcallerHomeState extends State<EcallerHome> {
             ),
           ),
           const SizedBox(height: 16),
-          if (visibleCalls.isEmpty && visibleMessages.isEmpty && !_voicemailStarted)
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Voicemail',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  // Telnyx voicemail box: dial *98 from her own number
+                  // and enter the PIN set in the Telnyx portal.
+                  if (_callFrom.isEmpty &&
+                      _calling.callerNumber.isNotEmpty) {
+                    _callFrom = _calling.callerNumber;
+                  }
+                  _startCall('*98', freeSupportCall: true);
+                },
+                icon: const Icon(Icons.voicemail_outlined),
+                label: const Text('Check voicemail (*98)'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (visibleVoicemails.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'No voicemail yet. When voicemail is turned on in '
+                  'Telnyx (My Numbers, Voice Mail), missed or declined '
+                  'calls can leave a message and it will appear here.',
+                ),
+              ),
+            ),
+          ...visibleVoicemails.map(_voicemailTile),
+          const SizedBox(height: 6),
+          if (visibleCalls.isEmpty && visibleMessages.isEmpty)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
-                child: Text('No calls, SMS or voicemail yet.'),
+                child: Text('No calls or SMS yet.'),
               ),
             ),
           ...visibleMessages.map(
@@ -2707,58 +2941,109 @@ class _EcallerHomeState extends State<EcallerHome> {
               child: _callTile(call),
             ),
           ),
-          if (_voicemailStarted)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    IconButton.filled(
-                      onPressed: _toggleVoicemail,
-                      icon: Icon(
-                        _voicemailPlaying ? Icons.pause : Icons.play_arrow,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: LinearProgressIndicator(
-                        value: _voicemailSeconds / 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text('${_formatTime(_voicemailSeconds)} / 0:24'),
-                  ],
-                ),
-              ),
-            ),
         ],
       ),
     );
   }
 
-  void _toggleVoicemail() {
-    if (_voicemailPlaying) {
-      _voicemailTimer?.cancel();
-      setState(() => _voicemailPlaying = false);
-      return;
-    }
-    setState(() {
-      _voicemailStarted = true;
-      _voicemailPlaying = true;
-      if (_voicemailSeconds >= 24) _voicemailSeconds = 0;
-    });
-    _voicemailTimer?.cancel();
-    _voicemailTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() {
-        _voicemailSeconds++;
-        if (_voicemailSeconds >= 24) {
-          _voicemailSeconds = 24;
-          _voicemailPlaying = false;
-          _voicemailTimer?.cancel();
-        }
-      });
-    });
+  Widget _voicemailTile(Map<String, String> vm) {
+    final id = vm['id'] ?? '';
+    final isCurrent = _playingVoicemailId == id && id.isNotEmpty;
+    final isLoading = _loadingVoicemailId == id && id.isNotEmpty;
+    final heard = vm['heard'] == 'true';
+    final created = vm['created_at'] ?? '';
+    final when = created.length >= 16
+        ? created.substring(0, 16).replaceFirst('T', ' ')
+        : 'Earlier';
+    final durationSeconds = int.tryParse(vm['duration'] ?? '');
+    final total = isCurrent ? _voicemailDuration : null;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconButton.filled(
+                onPressed: isLoading ? null : () => _playVoicemail(vm),
+                icon: isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        isCurrent && _voicemailIsPlaying
+                            ? Icons.pause
+                            : Icons.play_arrow,
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Voicemail from ${vm['from']}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        if (!heard)
+                          const Chip(
+                            label: Text('New'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                    Text(
+                      durationSeconds != null && durationSeconds > 0
+                          ? '$when · ${_formatTime(durationSeconds)}'
+                          : when,
+                      style: const TextStyle(color: Colors.black54),
+                    ),
+                    if (vm['status'] == 'url_only')
+                      const Text(
+                        'Recording link only — it may expire.',
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                    if (vm['status'] == 'no_recording')
+                      const Text(
+                        'No recording was saved for this voicemail.',
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                    if (isCurrent) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: total != null && total.inSeconds > 0
+                            ? (_voicemailPosition.inSeconds / total.inSeconds)
+                                  .clamp(0.0, 1.0)
+                            : null,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${_formatTime(_voicemailPosition.inSeconds)}'
+                        '${total != null ? ' / ${_formatTime(total.inSeconds)}' : ''}',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete voicemail',
+                onPressed: () => _deleteVoicemail(vm),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _dialerPage() {
@@ -4226,7 +4511,9 @@ class _EcallerHomeState extends State<EcallerHome> {
     final destination = _ivrRouting[key] ?? 'Voicemail';
     if (destination == 'Voicemail') {
       _selectPage(1);
-      _toggleVoicemail();
+      _toast(
+        'Caller goes to voicemail. Left messages appear here in Callbox.',
+      );
     } else if (destination == 'Billing') {
       _selectPage(7);
     } else if (destination == 'Forward to mobile') {
@@ -4713,7 +5000,7 @@ class _EcallerHomeState extends State<EcallerHome> {
               IconButton(
                 tooltip: 'Notifications',
                 onPressed: () {
-                  if (_unreadSmsCount > 0) {
+                  if (_unreadCount > 0) {
                     _selectPage(1);
                   } else {
                     _toast(
@@ -4724,8 +5011,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                   }
                 },
                 icon: Badge(
-                  isLabelVisible: _unreadSmsCount > 0,
-                  label: Text('$_unreadSmsCount'),
+                  isLabelVisible: _unreadCount > 0,
+                  label: Text('$_unreadCount'),
                   backgroundColor: kEcallerPink,
                   child: Icon(
                     _notifications
@@ -4836,8 +5123,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                     ),
                     NavigationDestination(
                       icon: Badge(
-                        isLabelVisible: _unreadSmsCount > 0,
-                        label: Text('$_unreadSmsCount'),
+                        isLabelVisible: _unreadCount > 0,
+                        label: Text('$_unreadCount'),
                         backgroundColor: kEcallerPink,
                         child: const Icon(Icons.inbox_outlined),
                       ),

@@ -128,6 +128,63 @@ Your real number is **+1 214-807-4898** (`+12148074898`).
 SMS cost: a fraction of a cent per US message from the Telnyx balance;
 international SMS costs more per message.
 
+## Voicemail (inbound + check by phone)
+
+Uses Telnyx native voicemail on the SIP number — no Call Control or
+TeXML app, and the number stays on SIP Connection **E-Caller2**, so
+inbound/outbound calling in the app is unchanged. When a call is missed
+or declined, Telnyx plays its standard greeting (the greeting cannot be
+customised yet), records the caller, and POSTs
+`calls.voicemail.completed` to the webhook URL on the SIP connection.
+The `voicemail-webhook` Edge Function copies the recording into the
+private Supabase Storage bucket `voicemails` (Telnyx recording URLs
+expire) and inserts a row in `public.voicemails`; the app shows it in
+Callbox with play/pause, a New badge, mark-heard on play, and delete.
+Checking voicemail by phone also works: dial `*98` in the app (button in
+Callbox) and enter the PIN.
+
+### Setup steps (portal + Supabase, free)
+
+1. Supabase → SQL Editor → run the updated `supabase/schema.sql` again
+   (adds the `voicemails` table and the private `voicemails` bucket).
+2. Supabase → Edge Functions → deploy `voicemail-webhook` from
+   `supabase/functions/voicemail-webhook/index.ts`, with
+   **Verify JWT OFF** (Telnyx has no Supabase login). Secrets already
+   set for SMS are reused (`TELNYX_PUBLIC_KEY` recommended;
+   `TELNYX_API_KEY` optional, only to retry a recording download).
+3. Telnyx portal → Numbers → My Numbers → **+1-214-807-4898** → pencil
+   icon → **Voice** tab → scroll to **Voice Mail** → toggle ON → set a
+   PIN (remember it; needed for *98) → Save.
+4. Telnyx portal → SIP Connections → **E-Caller2** → Webhooks → set
+   **Webhook URL** to
+   `https://zgylucxrtlibehptxrzi.supabase.co/functions/v1/voicemail-webhook`
+   → Save. (Other call events also arrive there and are ignored.)
+   Note: Telnyx warns a webhook URL makes the connection programmable
+   and may anchor media in another region — retest an inbound call
+   after setting it; remove the URL if call quality/routing breaks.
+5. In the app, Telnyx Setup caller number must be `+12148074898` and
+   saved (same as SMS), so the webhook finds your account.
+
+### Test voicemail
+
+1. Update the app, run it, log in (not Guest). First run
+   `..\flutter\bin\flutter pub get` once (new `just_audio` package).
+2. Call +1 214-807-4898 from your mobile and either decline in the app
+   or let it ring out / close the app so nobody answers. Leave a short
+   message after the greeting, then hang up.
+3. Within about 30 seconds the app should toast "New voicemail from
+   ..." with a badge on Callbox. Open Callbox → Voicemail → Play.
+   Playing marks it heard; the trash icon deletes it.
+4. Also test **Check voicemail (*98)** in Callbox and enter your PIN.
+5. If nothing appears: Supabase → Edge Functions → `voicemail-webhook`
+   → Logs. "no owner found" means step 5 above; no log at all means
+   the webhook URL on E-Caller2 (step 4) or voicemail toggle (step 3).
+
+Voicemail cost: no separate Telnyx voicemail fee found; the deposited
+message is an inbound call minute (about $0.0032/min US local inbound
+SIP) and recording is about $0.002/min with free storage. A 1-minute
+voicemail costs well under one cent from the Telnyx balance.
+
 ## Costs to remember
 
 - US number: about $1/month from Telnyx balance.
