@@ -1067,6 +1067,7 @@ abstract class MessagingService {
 }
 
 class SupabaseMessagingService implements MessagingService {
+  String lastError = '';
   @override
   bool get isConfigured => kTelnyxSmsBackendReady;
 
@@ -1078,12 +1079,21 @@ class SupabaseMessagingService implements MessagingService {
   }) async {
     if (!isConfigured) return false;
     try {
-      await supabase.functions.invoke(
+      final res = await supabase.functions.invoke(
         'send-sms',
         body: {'to': to, 'from': from, 'text': text},
       );
-      return true;
-    } catch (_) {
+      final data = res.data;
+      if (data is Map && data['ok'] == true) return true;
+      lastError = 'SMS error: ${data is Map ? data['error'] : data}';
+      return false;
+    } on FunctionException catch (e) {
+      final details = e.details;
+      lastError =
+          'SMS error ${e.status}: ${details is Map ? details['error'] : details}';
+      return false;
+    } catch (e) {
+      lastError = 'SMS error: $e';
       return false;
     }
   }
@@ -3321,10 +3331,14 @@ class _EcallerHomeState extends State<EcallerHome> {
         // Schema not updated yet; message still shows in Callbox.
       }
     }
+    final messaging = _messaging;
     _toast(
       sent
           ? 'SMS sent${contactName.isEmpty ? '' : ' to $contactName'}.'
-          : kSmsNotConfiguredMessage,
+          : messaging is SupabaseMessagingService &&
+                  messaging.lastError.isNotEmpty
+              ? messaging.lastError
+              : kSmsNotConfiguredMessage,
     );
   }
 
