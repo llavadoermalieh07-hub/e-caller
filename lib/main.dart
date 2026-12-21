@@ -52,7 +52,7 @@ Future<Widget> destinationForUser(User user) async {
   if (profile != null && accountType.isNotEmpty) {
     final savedName = (profile['display_name'] ?? '').toString().trim();
     return EcallerHome(
-      userName: savedName.isNotEmpty ? savedName : fallbackName,
+      userName: (savedName.isNotEmpty && savedName != 'Business' && savedName != 'Personal') ? savedName : fallbackName,
       accountType: accountType,
       photoUrl: photoUrl,
     );
