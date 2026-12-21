@@ -16,7 +16,7 @@
 // Secrets: GEMINI_API_KEY (create free at aistudio.google.com ->
 // Get API key, then add in Supabase -> Edge Functions -> Secrets).
 // Optional GEMINI_MODEL overrides the model (default
-// 'gemini-2.0-flash'). SUPABASE_URL / SUPABASE_ANON_KEY /
+// 'gemini-3.8-flash'). SUPABASE_URL / SUPABASE_ANON_KEY /
 // SUPABASE_SERVICE_ROLE_KEY are provided automatically.
 // Verify JWT stays ON for this function.
 
@@ -75,7 +75,7 @@ async function summarizeTranscript(
   apiKey: string,
   transcript: string,
 ): Promise<string> {
-  const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.0-flash";
+  const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.8-flash";
   const prompt = [
     "You summarize phone call transcripts for a small business.",
     "Write in English, even if the transcript is in another language.",
