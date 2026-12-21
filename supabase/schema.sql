@@ -236,6 +236,12 @@ create unique index if not exists recordings_telnyx_id_key
   on public.recordings (telnyx_recording_id)
   where telnyx_recording_id is not null;
 
+-- AI call summary (summarize-recording Edge Function, Gemini).
+-- summary_status: 'none' | 'pending' | 'done' | 'failed'.
+alter table public.recordings add column if not exists ai_summary text;
+alter table public.recordings
+  add column if not exists summary_status text not null default 'none';
+
 alter table public.recordings enable row level security;
 drop policy if exists "recordings owner all" on public.recordings;
 create policy "recordings owner all" on public.recordings

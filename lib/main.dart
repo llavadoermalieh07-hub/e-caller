@@ -1299,6 +1299,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   // transcript from Telnyx Speech-to-Text.
   final List<Map<String, String>> _recordings = [];
   bool _syncingRecordings = false;
+  final Set<String> _summarizingIds = {};
   final AudioPlayer _recordingPlayer = AudioPlayer();
   String? _playingRecordingId;
   String? _loadingRecordingId;
@@ -1742,6 +1743,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                 'duration': '${row['duration_seconds'] ?? ''}',
                 'transcript': '${row['transcript'] ?? ''}',
                 'transcript_status': '${row['transcript_status'] ?? ''}',
+                'ai_summary': '${row['ai_summary'] ?? ''}',
+                'summary_status': '${row['summary_status'] ?? 'none'}',
                 'status': '${row['status'] ?? ''}',
                 'recorded_at': '${row['recorded_at'] ?? row['created_at'] ?? ''}',
               },
@@ -1821,6 +1824,49 @@ class _EcallerHomeState extends State<EcallerHome> {
       await _pollRecordings();
     } finally {
       _syncingRecordings = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  // Asks the summarize-recording Edge Function (Gemini) to summarize
+  // this recording's transcript. Honest toast when the function or
+  // its GEMINI_API_KEY secret is not set up yet.
+  Future<void> _summarizeRecording(Map<String, String> rec) async {
+    final id = rec['id'] ?? '';
+    if (id.isEmpty || _summarizingIds.contains(id)) return;
+    _summarizingIds.add(id);
+    if (mounted) setState(() => rec['summary_status'] = 'pending');
+    try {
+      final res = await supabase.functions.invoke(
+        'summarize-recording',
+        body: {'recording_id': id},
+      );
+      final data = res.data;
+      await _pollRecordings();
+      if (mounted) {
+        if (data is Map && data['summary_status'] == 'done') {
+          _toast('AI summary ready.');
+        } else {
+          _toast(
+            'AI summary failed: '
+            '${data is Map ? data['error'] ?? 'try again' : 'try again'}',
+          );
+        }
+      }
+    } on FunctionException catch (e) {
+      if (mounted) {
+        final details = e.details;
+        _toast(
+          'AI summary failed: '
+          '${details is Map ? details['error'] : details ?? 'Error ${e.status}'}',
+        );
+      }
+      await _pollRecordings();
+    } catch (e) {
+      if (mounted) _toast('AI summary failed: $e');
+      await _pollRecordings();
+    } finally {
+      _summarizingIds.remove(id);
       if (mounted) setState(() {});
     }
   }
@@ -4760,7 +4806,8 @@ class _EcallerHomeState extends State<EcallerHome> {
       if (query.isEmpty) return true;
       final other = rec['direction'] == 'incoming' ? rec['from'] : rec['to'];
       return (other ?? '').toLowerCase().contains(query) ||
-          (rec['transcript'] ?? '').toLowerCase().contains(query);
+          (rec['transcript'] ?? '').toLowerCase().contains(query) ||
+          (rec['ai_summary'] ?? '').toLowerCase().contains(query);
     }).toList();
     return _pageShell(
       Column(
@@ -4836,7 +4883,8 @@ class _EcallerHomeState extends State<EcallerHome> {
                             'Voice Profile for outgoing), make a call, '
                             'then tap refresh here. '
                             '${_autoTranscribe ? '' : 'Auto-transcribe is off. '}'
-                            'AI summaries are not connected yet.'
+                            'Tap "Summarize with AI" on a recording '
+                            'with a transcript for an AI summary.'
                       : 'No recordings match your search.',
                 ),
               ),
@@ -4852,6 +4900,10 @@ class _EcallerHomeState extends State<EcallerHome> {
             final isPlayingThis = _playingRecordingId == id;
             final transcript = rec['transcript'] ?? '';
             final tStatus = rec['transcript_status'] ?? '';
+            final aiSummary = rec['ai_summary'] ?? '';
+            final sStatus = rec['summary_status'] ?? 'none';
+            final summarizing =
+                sStatus == 'pending' || _summarizingIds.contains(id);
             return Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Card(
@@ -4977,6 +5029,42 @@ class _EcallerHomeState extends State<EcallerHome> {
                             ),
                           ),
                         ),
+                      if (transcript.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        if (aiSummary.isNotEmpty)
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            initiallyExpanded: true,
+                            title: const Text(
+                              'AI Summary',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            children: [
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: SelectableText(aiSummary),
+                              ),
+                            ],
+                          )
+                        else if (summarizing)
+                          const Text(
+                            'Summarizing with AI...',
+                            style: TextStyle(color: Colors.black54),
+                          )
+                        else
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: () => _summarizeRecording(rec),
+                              icon: const Icon(Icons.auto_awesome_outlined),
+                              label: Text(
+                                sStatus == 'failed'
+                                    ? 'Retry AI summary'
+                                    : 'Summarize with AI',
+                              ),
+                            ),
+                          ),
+                      ],
                     ],
                   ),
                 ),
