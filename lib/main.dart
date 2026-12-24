@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:telnyx_webrtc/telnyx_webrtc.dart';
 import 'package:telnyx_webrtc/utils/logging/log_level.dart';
@@ -13,6 +14,11 @@ const Color kEcallerPlum = Color(0xFF5B355F);
 const Color kEcallerPlumLight = Color(0xFF71466F);
 const Color kEcallerBg = Color(0xFFF7F3FA);
 const Color kEcallerBorder = Color(0xFFeadff0);
+/// Deep link Supabase returns to after Google sign-in on Android/iOS.
+/// Must also be added in Supabase Dashboard → Authentication → URL
+/// Configuration → Redirect URLs, and as an intent-filter in
+/// android/app/src/main/AndroidManifest.xml (see android test plan).
+const String kMobileAuthRedirect = 'com.ecaller.app://login-callback';
 const String kSupportEmail = 'ermaliehva.2026@gmail.com';
 const String kSupportNumber = '+639659015578';
 const String kSupabaseUrl = 'https://zgylucxrtlibehptxrzi.supabase.co';
@@ -241,7 +247,7 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await supabase.auth.signInWithOAuth(
         OAuthProvider.google,
-        redirectTo: kIsWeb ? Uri.base.origin : null,
+        redirectTo: kIsWeb ? Uri.base.origin : kMobileAuthRedirect,
       );
       // On web the browser redirects to Google and back; AuthGate picks up
       // the session when the app reloads.
@@ -2397,10 +2403,24 @@ class _EcallerHomeState extends State<EcallerHome> {
     return '$minutes:$secs';
   }
 
+  /// Android/iOS need runtime microphone permission before a WebRTC call;
+  /// on web the browser asks by itself, so this is a no-op there.
+  Future<bool> _ensureMicPermission() async {
+    if (kIsWeb) return true;
+    final status = await Permission.microphone.request();
+    if (status.isGranted) return true;
+    _toast(
+      'Microphone permission is needed for calls. '
+      'Allow it in your phone Settings → Apps → E-Caller.',
+    );
+    return false;
+  }
+
   Future<void> _startCall(
     String number, {
     bool freeSupportCall = false,
   }) async {
+    if (!await _ensureMicPermission()) return;
     final cleanNumber = number.trim();
     if (cleanNumber.isEmpty) {
       _toast('Enter a phone number first.');
@@ -2440,6 +2460,7 @@ class _EcallerHomeState extends State<EcallerHome> {
   }
 
   Future<void> _answerIncoming() async {
+    if (!await _ensureMicPermission()) return;
     setState(() {
       _activeCallNumber = _incomingNumber;
       _callPhase = CallPhase.connecting;
